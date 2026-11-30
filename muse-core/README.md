@@ -1,43 +1,56 @@
 # muse-core — ACP server for Muse, over the gadget SDK Link channel
 
-An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) agent whose
-"model" is your personal Muse, reached through the Muse gadget SDK's Link
-channel — the technique from
+> **An ACP agent whose "model" is your personal Muse.**
+
+An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) agent
+reached through the Muse gadget SDK's Link channel — the technique from
 `/home/bitnom/Documents/Harness Research/muse-lanes-in-herdr.md`.
 
-## How it works (the bridge)
+<p>
+  <a href="https://agentclientprotocol.com"><img alt="ACP" src="https://img.shields.io/badge/protocol-ACP%20v2-green"></a>
+  <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-blue">
+  <img alt="Link" src="https://img.shields.io/badge/Link-Muse%20gadget%20SDK-orange">
+</p>
 
-* One ACP session = one Muse side chat. `session/new` mints a fresh UUID as
-  the chat ID (sending to a fresh UUID creates a new side chat — documented
-  SDK behaviour); `session/load` resumes the same chat ID.
-* `session/prompt` sends the prompt over Link (`send`/`ask`) and streams the
-  reply back as ACP `session/update` agent-message chunks, correlated over the
-  chat's live event stream.
-* When running inside a herdr pane (`HERDR_PANE_ID` set), the agent reports
-  state with `herdr pane report-agent`: `working` on ask, `done` on reply,
-  `blocked` on error. Best-effort only — herdr is never required.
-* Muse-specific features are ACP extensions (spec: `protocol/extensibility`):
-  custom methods starting with `_`, advertised in `capabilities._meta` at
-  `initialize`. A generic ACP client ignores them; this repo's `muse-tui`
-  uses them.
+```
+  ACP client (muse-tui)                muse-core                    Muse
+  ─────────────────────  stdio JSON-RPC  ──────────  Link channel  ──────────
+  session/new  ─────────►  mint UUID chat ID  ─────►  new side chat
+  session/prompt ───────►  Link ask           ─────►  Muse replies
+  session/update ◄───────  streamed chunks    ◄─────  history/events
+```
 
-## Transports
+## 🧠 How it works (the bridge)
 
-`MUSE_LINK_TRANSPORT=mock` (default) — in-memory mock Link. No pairing, no
-token, no Bluetooth. The ACP handshake and prompt loop work end to end, and
-the mock reply is labelled as mock. Use this for development and tests.
+- **One ACP session = one Muse side chat.** `session/new` mints a fresh
+  UUID as the chat ID (sending to a fresh UUID creates a new side chat —
+  documented SDK behaviour); `session/load` resumes the same chat ID.
+- **`session/prompt` sends the prompt over Link (`send`/`ask`)** and
+  streams the reply back as ACP `session/update` agent-message chunks,
+  correlated over the chat's live event stream.
+- **When running inside a herdr pane** (`HERDR_PANE_ID` set), the agent
+  reports state with `herdr pane report-agent`: `working` on ask, `done`
+  on reply, `blocked` on error. Best-effort only — herdr is never required.
+- **Muse-specific features are ACP extensions** (spec:
+  `protocol/extensibility`): custom methods starting with `_`, advertised
+  in `capabilities._meta` at `initialize`. A generic ACP client ignores
+  them; this repo's `muse-tui` uses them.
 
-`MUSE_LINK_TRANSPORT=real` — the real `musegadget` package (from the cloned
-SDK at `~/Code/muse-gadget-sdk`, or `MUSE_GADGET_SDK_SRC`). Requires a paired
-gadget: `musegadget pair` in the Muse phone app, with an SDK token. muse-core
-never asks for, stores, or prints a token — pairing is Tom's step, done with
-the official installer/CLI. Without a `pairing.json`, the real transport
-fails fast with `LinkNotPaired` and tells you how to pair.
+## 🎭 Transports
 
-## Muse features exposed
+| | Mock (default) | Real |
+| --- | --- | --- |
+| Env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=real` |
+| Pairing / token | None — in-memory, no Bluetooth | Paired gadget required: `musegadget pair` in the Muse phone app, with an SDK token |
+| Use for | Development and tests — the ACP handshake and prompt loop work end to end, mock replies labelled as mock | Live Muse |
 
-Muse → machine (what a paired gadget serves Muse), exposed here as ACP
-extensions so the TUI can invoke them:
+muse-core never asks for, stores, or prints a token — pairing is Tom's
+step, done with the official installer/CLI. Without a `pairing.json`, the
+real transport fails fast with `LinkNotPaired` and tells you how to pair.
+
+## 🧩 Muse features exposed
+
+### Muse → machine — what a paired gadget serves Muse, exposed here as ACP extensions so the TUI can invoke them
 
 | ACP extension | SDK source |
 | --- | --- |
@@ -51,7 +64,7 @@ extensions so the TUI can invoke them:
 | `_ai.apothic/muse/device/unpair` | `musegadget unpair` — forgets the pairing |
 | `_ai.apothic/muse/device/run` | `musegadget run` — how to serve commands (daemon, not a call) |
 
-Device → Muse (Link chat primitives, `LinkSession`):
+### Device → Muse — Link chat primitives (`LinkSession`)
 
 | ACP extension | SDK source |
 | --- | --- |
@@ -66,7 +79,7 @@ Device → Muse (Link chat primitives, `LinkSession`):
 At most 4 gadget commands run at once (`MAX_CONCURRENT_INVOKES = 4` in the
 SDK); muse-core enforces the same limit with a semaphore.
 
-## Run
+## 🚀 Run
 
 ```sh
 ./run.sh            # mock transport (default), ACP over stdio
@@ -77,7 +90,7 @@ MUSE_LINK_TRANSPORT=real ./run.sh
 is not already importable (the official ACP Python SDK, 0.8.1, cloned at
 `~/Code/acp-python`). Or install it once: `pip install -e ~/Code/acp-python`.
 
-## Test
+## ✅ Test
 
 ```sh
 python3 -m pytest tests/ -q
