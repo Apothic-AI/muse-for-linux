@@ -1,0 +1,152 @@
+"""The Muse ACP extensions: names, shapes, and capability advertisement.
+
+Per the official ACP extensibility spec
+(``agentclientprotocol.com/protocol/extensibility``):
+
+* custom methods start with ``_`` and use a reverse-DNS prefix the
+  implementer controls — here ``ai.apothic/muse``;
+* extensions are advertised in ``capabilities._meta`` at ``initialize``;
+* unknown custom requests get ``-32601 Method not found`` (the ACP Python
+  SDK's router does this), unknown notifications are ignored;
+* no custom fields are added at the root of any spec type.
+
+The ACP Python SDK's router strips the leading ``_`` before calling
+``Agent.ext_method`` (``router.py``: ``method[1:]``), so the dispatch table
+below is keyed WITHOUT the leading underscore.
+"""
+
+from __future__ import annotations
+
+EXTENSION_PREFIX = "ai.apothic/muse"
+
+# method (without leading "_") -> (group, description, required params)
+EXTENSIONS: dict[str, dict] = {
+    # Link chat primitives (device -> Muse)
+    "ai.apothic/muse/link/send": {
+        "group": "link",
+        "description": "Send a user message to Muse (LinkSession.send_chat). "
+                       "session_id targets a side chat; a new id starts one.",
+        "params": ["message"],
+        "optional": ["session_id"],
+    },
+    "ai.apothic/muse/link/ask": {
+        "group": "link",
+        "description": "Send a message and wait for Muse's reply, correlated "
+                       "over the chat's live event stream.",
+        "params": ["message", "session_id"],
+        "optional": ["wait_s"],
+    },
+    "ai.apothic/muse/link/exists": {
+        "group": "link",
+        "description": "True if Muse has seen this side chat "
+                       "(LinkSession.open_side_chat).",
+        "params": ["session_id"],
+        "optional": [],
+    },
+    "ai.apothic/muse/link/history": {
+        "group": "link",
+        "description": "Newest <=50 events for the chat. Link has no backlog: "
+                       "this is what the live subscription observed.",
+        "params": ["session_id"],
+        "optional": [],
+    },
+    "ai.apothic/muse/link/events": {
+        "group": "link",
+        "description": "Live-subscription events buffered for the chat.",
+        "params": ["session_id"],
+        "optional": [],
+    },
+    "ai.apothic/muse/link/voice": {
+        "group": "link",
+        "description": "Post a WAV voice note (<= 2 MiB, base64) to Muse.",
+        "params": [],
+        "optional": ["wav_b64", "session_id", "message"],
+    },
+    "ai.apothic/muse/link/status": {
+        "group": "link",
+        "description": "Link transport, pairing and registration state.",
+        "params": [],
+        "optional": [],
+    },
+    # Muse -> machine device commands (what a paired gadget serves)
+    "ai.apothic/muse/device/health": {
+        "group": "device",
+        "description": "device.health: uptime, load, memory, disk, temperature.",
+        "params": [],
+        "optional": [],
+    },
+    "ai.apothic/muse/device/system_run": {
+        "group": "device",
+        "description": "system.run: run a shell command (/bin/bash -c).",
+        "params": ["command"],
+        "optional": ["cwd", "timeout_ms"],
+    },
+    "ai.apothic/muse/device/file_read": {
+        "group": "device",
+        "description": "file.read: read a file in 64 KiB chunks (data_b64).",
+        "params": ["path"],
+        "optional": ["offset", "limit"],
+    },
+    "ai.apothic/muse/device/file_write": {
+        "group": "device",
+        "description": "file.write: write a 64 KiB chunk (data_b64); a chunk "
+                       "with final=true publishes the file (sha256 checked).",
+        "params": ["path"],
+        "optional": ["offset", "data_b64", "final", "sha256",
+                     "create_parents", "overwrite"],
+    },
+    # musegadget CLI surface
+    "ai.apothic/muse/device/info": {
+        "group": "device",
+        "description": "musegadget info: device identity and pairing state.",
+        "params": [],
+        "optional": [],
+    },
+    "ai.apothic/muse/device/doctor": {
+        "group": "device",
+        "description": "musegadget doctor: setup checks and troubleshooting.",
+        "params": [],
+        "optional": [],
+    },
+    "ai.apothic/muse/device/pair": {
+        "group": "device",
+        "description": "musegadget pair: open the Bluetooth setup window so "
+                       "the Muse app can pair (10-minute window). Interactive "
+                       "and long-running; use from a terminal, not a prompt.",
+        "params": [],
+        "optional": ["force"],
+    },
+    "ai.apothic/muse/device/unpair": {
+        "group": "device",
+        "description": "musegadget unpair: forget the saved pairing.",
+        "params": [],
+        "optional": [],
+    },
+    "ai.apothic/muse/device/run": {
+        "group": "device",
+        "description": "musegadget run: stay connected and serve Muse's "
+                       "commands. This is a daemon, not a request/response "
+                       "call — returns how to start it instead of blocking.",
+        "params": [],
+        "optional": [],
+    },
+}
+
+
+def method_names() -> list[str]:
+    """Full wire names, WITH the leading underscore."""
+    return ["_" + name for name in EXTENSIONS]
+
+
+def capability_meta(transport: str) -> dict:
+    """The ``_meta`` payload advertised in AgentCapabilities at initialize."""
+    return {
+        "ai.apothic/muse": {
+            "transport": transport,
+            "extensions": method_names(),
+            "link": sorted(m for m, v in EXTENSIONS.items()
+                           if v["group"] == "link"),
+            "device": sorted(m for m, v in EXTENSIONS.items()
+                            if v["group"] == "device"),
+        }
+    }

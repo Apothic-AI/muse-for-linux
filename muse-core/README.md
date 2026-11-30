@@ -1,0 +1,85 @@
+# muse-core — ACP server for Muse, over the gadget SDK Link channel
+
+An [Agent Client Protocol](https://agentclientprotocol.com) (ACP) agent whose
+"model" is your personal Muse, reached through the Muse gadget SDK's Link
+channel — the technique from
+`/home/bitnom/Documents/Harness Research/muse-lanes-in-herdr.md`.
+
+## How it works (the bridge)
+
+* One ACP session = one Muse side chat. `session/new` mints a fresh UUID as
+  the chat ID (sending to a fresh UUID creates a new side chat — documented
+  SDK behaviour); `session/load` resumes the same chat ID.
+* `session/prompt` sends the prompt over Link (`send`/`ask`) and streams the
+  reply back as ACP `session/update` agent-message chunks, correlated over the
+  chat's live event stream.
+* When running inside a herdr pane (`HERDR_PANE_ID` set), the agent reports
+  state with `herdr pane report-agent`: `working` on ask, `done` on reply,
+  `blocked` on error. Best-effort only — herdr is never required.
+* Muse-specific features are ACP extensions (spec: `protocol/extensibility`):
+  custom methods starting with `_`, advertised in `capabilities._meta` at
+  `initialize`. A generic ACP client ignores them; this repo's `muse-tui`
+  uses them.
+
+## Transports
+
+`MUSE_LINK_TRANSPORT=mock` (default) — in-memory mock Link. No pairing, no
+token, no Bluetooth. The ACP handshake and prompt loop work end to end, and
+the mock reply is labelled as mock. Use this for development and tests.
+
+`MUSE_LINK_TRANSPORT=real` — the real `musegadget` package (from the cloned
+SDK at `~/Code/muse-gadget-sdk`, or `MUSE_GADGET_SDK_SRC`). Requires a paired
+gadget: `musegadget pair` in the Muse phone app, with an SDK token. muse-core
+never asks for, stores, or prints a token — pairing is Tom's step, done with
+the official installer/CLI. Without a `pairing.json`, the real transport
+fails fast with `LinkNotPaired` and tells you how to pair.
+
+## Muse features exposed
+
+Muse → machine (what a paired gadget serves Muse), exposed here as ACP
+extensions so the TUI can invoke them:
+
+| ACP extension | SDK source |
+| --- | --- |
+| `_ai.apothic/muse/device/system_run` | `Executor.system_run` (`/bin/bash -c`, timeout) |
+| `_ai.apothic/muse/device/file_read` | `fileops.read` — 64 KiB chunks, `data_b64` |
+| `_ai.apothic/muse/device/file_write` | `fileops.write` — 64 KiB chunks, partial + sha256 finalise |
+| `_ai.apothic/muse/device/health` | `executor.device_health` — uptime, load, memory, disk, temp |
+| `_ai.apothic/muse/device/info` | `musegadget info` — identity, pairing state |
+| `_ai.apothic/muse/device/doctor` | `musegadget doctor` — setup checks |
+| `_ai.apothic/muse/device/pair` | `musegadget pair` — opens the BLE setup window |
+| `_ai.apothic/muse/device/unpair` | `musegadget unpair` — forgets the pairing |
+| `_ai.apothic/muse/device/run` | `musegadget run` — how to serve commands (daemon, not a call) |
+
+Device → Muse (Link chat primitives, `LinkSession`):
+
+| ACP extension | SDK source |
+| --- | --- |
+| `_ai.apothic/muse/link/send` | `LinkSession.send_chat` |
+| `_ai.apothic/muse/link/ask` | `send_chat` + correlate reply over `subscribe_chat` events |
+| `_ai.apothic/muse/link/exists` | `LinkSession.open_side_chat` |
+| `_ai.apothic/muse/link/history` | newest 50 events (live-subscription buffer; Link has no backlog) |
+| `_ai.apothic/muse/link/events` | live `subscribe_chat` event stream (buffered) |
+| `_ai.apothic/muse/link/voice` | `LinkSession.send_voice` (WAV ≤ 2 MiB) / `stream_tts` |
+| `_ai.apothic/muse/link/status` | transport + pairing + registration state |
+
+At most 4 gadget commands run at once (`MAX_CONCURRENT_INVOKES = 4` in the
+SDK); muse-core enforces the same limit with a semaphore.
+
+## Run
+
+```sh
+./run.sh            # mock transport (default), ACP over stdio
+MUSE_LINK_TRANSPORT=real ./run.sh
+```
+
+`run.sh` adds `~/Code/acp-python/src` to `PYTHONPATH` if the `acp` package
+is not already importable (the official ACP Python SDK, 0.8.1, cloned at
+`~/Code/acp-python`). Or install it once: `pip install -e ~/Code/acp-python`.
+
+## Test
+
+```sh
+python3 -m pytest tests/ -q
+python3 tests/test_acp_stdio.py   # headless end-to-end over stdio
+```
