@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/Apothic-AI/muse-tui
+	branch = main
+	commit = a0a508eacc3e7b9983674f29e2e8323e11161bc0
+	parent = da6d636e0faf8767231e9ec8f34fd385a107fa37
+	method = merge
+	cmdver = 0.4.9
