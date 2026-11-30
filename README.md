@@ -103,8 +103,8 @@ Full table with SDK sources: see [`muse-core/README.md`](muse-core/README.md).
 | Pairing / token | None — in-memory, deterministic | Paired gadget required: `musegadget pair` in the Muse phone app, with an SDK token |
 | Replies | Labelled `[mock link]` | Your live Muse |
 
-muse-core never asks for, stores, or prints a token — pairing is Tom's
-step.
+muse-core never asks for, stores, or prints a token: pairing is the operator's
+step, never a lane's. The runbook is [Live Link](#-live-link-operator-only) below.
 
 ## 🚀 Run
 
@@ -121,6 +121,189 @@ go run . --headless --prompt "hello Muse"
 # ACP server alone
 cd muse-core && ./run.sh
 ```
+
+## 🔌 Live Link (operator only)
+
+Mock stays the default. Live Link needs a **paired device**, and pairing belongs to the
+operator: only a human runs `musegadget pair`, only a human answers the Muse app's prompts,
+and the SDK token is never something an agent asks for. **No lane may request, prompt for,
+accept or store a token.** muse-core enforces that — `_ai.apothic/muse/device/pair` refuses on
+purpose, and `muse-core/src/muse_core/link.py` never reads or prints a token.
+
+### Pairing, in order
+
+1. **Use a network you trust.** Pairing is a community-device flow: no manufacturer
+   verification, and it cannot prevent an active man-in-the-middle.
+   — `linux/README.md`, "Set it up with Muse".
+2. **Open a pairing window on the device** — run the installer (it opens pairing at the end)
+   or, later, `sudo musegadget pair`. Pairing is open for 10 minutes. If you changed the SDK
+   token, re-pair with `sudo musegadget pair --force`, because Muse records a device's token
+   only when it pairs.
+   — `linux/README.md`, "Set it up with Muse" and "Hack and extend it".
+3. **Turn on Developer mode** in the Muse app: Settings > Devices > Developer mode.
+   — `linux/README.md`, "Set it up with Muse".
+4. **Add the device** in the Muse app: Settings > Devices > Add Device (the **+** icon, top
+   right). It appears as `MuseGadgetXXXXXX` (`MuseGadget-<PRODUCT>-XXXXXX` on catalog
+   products), where `XXXXXX` is the last three bytes of its Bluetooth address in uppercase
+   hex, under the name the installer printed.
+   — `linux/README.md`, "Set it up with Muse"; `protocols/README.md`, "Gadget setup v2" →
+   Advertising.
+5. **Continue past the community-device warning** if the device is yours.
+   — `linux/README.md`, "Set it up with Muse".
+6. **Answer the Wi-Fi question**: pick the network shown — the machine is already online, so
+   no password is needed. A device that declares `wifi: "none"` is provisioned token-only
+   instead and the app asks nothing; never type an SSID for one.
+   — `linux/README.md`, "Set it up with Muse"; `protocols/README.md`, "Gadget setup over Muse
+   Link" → `provision_v2`, `wifi`.
+7. **Confirm the pairing.** On a Linux host the confirmation happens in the Muse app (the
+   Linux reference confirms with `confirm_app`), so there is nothing to press. On a BLE
+   gadget, press the confirm key named on its screen or in its docs ("Press <key> to pair"),
+   or tap the on-screen Confirm disc on a touch gadget: `pairing_policy` is always
+   `confirm_press` — one press, no hold, no timer, and a key already down when the prompt
+   appeared never confirms it.
+   — `protocols/README.md`, "Gadget setup v2" → The press, and its preamble on the Linux
+   reference.
+8. **What the pairing produces**: the device's token pair (`access_token`, `refresh_token`,
+   `token_type: "device"`) and the token-proof key K, in the gadget state dir —
+   `/var/lib/musegadget/pairing.json` (`MUSEGADGET_STATE_DIR` moves the directory); plus, when
+   the firmware was given one, the SDK token `mgst_…` in `/var/lib/musegadget/sdk_token`,
+   readable only by root. `pairing_confirmed` carries the token on the wire. muse-core reads
+   **only** `pairing.json`, and only its `access_token`, to look up the VM.
+   — `protocols/README.md`, "Gadget setup over Muse Link" and "Gadget setup v2" → The SDK
+   token; `linux/README.md`, "Hack and extend it"; `muse-core/src/muse_core/link.py`
+   (`RealLinkTransport.start`).
+9. **Check that a pairing exists**, before trusting any later output: `sudo musegadget info`
+   prints the name, node id, SDK token and pairing state; `sudo musegadget doctor` runs
+   read-only setup and connectivity checks, printing `OK`/`FAIL`/`WARN` per check and exiting
+   1 if any fails. Both need sudo to read the root-owned state files; `doctor` never changes
+   settings, starts services, opens pairing or prints tokens.
+   — `linux/README.md`, "Manage it".
+10. **Know what step 9 does not prove.** `doctor` does not validate the credentials online and
+    does not confirm a live Muse VM session: an active service and a reachable API alone do
+    not establish that connection. A green `doctor` is not a live-Link result.
+    — `linux/README.md`, "Manage it".
+11. **Let muse-core read the pairing.** muse-core loads `pairing.json` from the gadget state
+    dir as the account you run it with, so that account must be able to read it — the SDK
+    docs describe the state files as root-owned, and the exact mode on your machine is
+    **operator to confirm**. The sanctioned fix is to run muse-core as the account you paired
+    for (or point `MUSEGADGET_STATE_DIR` at that state dir) — never to copy credentials into a
+    chat, a repo or an environment variable.
+    — `muse-core/src/muse_core/link.py`; `linux/README.md`, "Manage it".
+12. **Point muse-core at the SDK clone.** It imports `musegadget` from `MUSE_GADGET_SDK_SRC`
+    (default `~/Code/muse-gadget-sdk/linux/src`); without it you get
+    `LinkUnavailable: musegadget package not found at …`.
+    — `muse-core/src/muse_core/link.py` (`gadget_available`).
+13. **Set the transport in the environment of the process that runs muse-core.** muse-tui
+    spawns muse-core as a child and passes its environment through, so set it in the shell
+    that launches the client: `cd muse-tui && MUSE_LINK_TRANSPORT=real go run .`; server
+    alone: `cd muse-core && MUSE_LINK_TRANSPORT=real ./run.sh`. Selection is
+    `make_transport()` — unset or `mock` gives mock, `real` gives the real transport, anything
+    else raises `unknown MUSE_LINK_TRANSPORT='x' (want mock|real)`.
+    — `muse-core/src/muse_core/link.py`; `muse-tui/main.go` (`acp.Spawn(argv, os.Environ())`).
+14. **Confirm the pairing is live before you trust any output.** Ask for
+    `_ai.apothic/muse/link/status` and require **all** of `transport: "real"`,
+    `paired: true`, `registered: true`, `node_id` non-empty. `registered` is the Link
+    session's own registration with Muse: `RealLinkTransport.start()` waits up to 10 s for it
+    and fails with `timed out waiting for the Link session to register` otherwise. In the TUI
+    that is `/status`; over raw ACP it is assertion 5 in
+    [the smoke test](#-real-link-smoke-test). `muse_name` may be absent depending on the SDK
+    version — **operator to confirm** on the first live run.
+    — `muse-core/src/muse_core/link.py` (`RealLinkTransport.start`, `status`);
+    `muse-tui/internal/ui/model.go` (`/status`).
+15. **If it fails, go back to mock**: `unset MUSE_LINK_TRANSPORT` (unsetting is the same as
+    `MUSE_LINK_TRANSPORT=mock`). Confirm with `link/status` — `transport: "mock"`,
+    `paired: false`, `detail: "mock transport: no pairing, no live Muse"` — and any prompt
+    answers `[mock link] …`. — `muse-core/src/muse_core/link.py`.
+16. **Ownership, restated.** Steps 2–8 are the operator's alone. A lane may not run
+    `musegadget pair`, may not ask a human for an SDK token or a pairing file, and may not
+    store one. `_ai.apothic/muse/device/pair` answers `ok: false` with "pairing is interactive:
+    run `musegadget pair` in a terminal" — by design, because an agent that can open a pairing
+    window or read a token is a bug.
+
+The signatures you will see instead, and what each means:
+
+| Symptom | Meaning |
+| --- | --- |
+| `LinkNotPaired: not paired; run musegadget pair …` | no `access_token` in `pairing.json` — step 9 did not complete |
+| `LinkUnavailable: VM lookup failed (status N); …` | the credentials were rejected — re-pair (step 2) |
+| `LinkUnavailable: musegadget package not found at …` | step 12 |
+| `LinkUnavailable: timed out waiting for the Link session to register` | registration never came back — network, API reachability, or blocked egress |
+| a prompt returning `stopReason: end_turn` whose message says "not paired" | **a failure, not a pass**: `prompt()` streams `LinkNotPaired` as an agent message and still answers `end_turn` (`muse-core/src/muse_core/agent.py`) |
+
+## 🧪 Real-Link smoke test
+
+**This section is the plan, not a result.** No live-Link run is recorded here. The one
+end-to-end result this repo has actually passed is headless in **mock** Link mode — a session
+UUID minted, `stopReason: end_turn`, and `device.health` answering `vici` from the mock —
+and that is not a hardware result.
+
+Run it after [Live Link](#-live-link-operator-only), with the transport real and `/status`
+green. Three ways to drive it, all from this repo:
+
+| Route | Command | You get |
+| --- | --- | --- |
+| TUI, headless | `cd muse-tui && MUSE_LINK_TRANSPORT=real go run . --headless --prompt "hello Muse"` | `session:`, `prompt:`, `stopReason:`, `reply:`, `device.health hostname:` (`muse-tui/main.go`) |
+| TUI, interactive | `MUSE_LINK_TRANSPORT=real go run .` then `/status`, `/new`, `/health`, `/run`, `/read`, `/write`, `/history` | each extension's JSON (`muse-tui/internal/ui/model.go`) |
+| Raw ACP | `cd muse-core && MUSE_LINK_TRANSPORT=real ./run.sh`, then NDJSON on stdin | every extension, including `link/ask` and `link/exists` |
+
+Raw ACP is one JSON-RPC message per line. These are the shapes
+`muse-core/tests/test_acp_stdio.py` uses — that harness pins `MUSE_LINK_TRANSPORT=mock`, so it
+is a shape reference, not a live run:
+
+```sh
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"operator","version":"0.1.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/home/you","mcpServers":[]}}
+{"jsonrpc":"2.0","id":3,"method":"_ai.apothic/muse/link/status","params":{}}
+{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"<id from 2>","prompt":[{"type":"text","text":"hello Muse"}]}}
+```
+
+### The assertions
+
+Every row must hold. Any `FAIL` column hit fails the run.
+
+| # | Call | Pass (all of these) | Fail (any one of these) |
+| --- | --- | --- | --- |
+| 1 | `initialize` | `agentCapabilities._meta["ai.apothic/muse"].transport == "real"`; `extensions` has 16 entries (7 `link/*`, 9 `device/*`); `load_session: true` | transport `mock` or `unknown`; a missing method family |
+| 2 | `session/new` | `sessionId` is a UUID; a second call returns a **different** id (one session = one fresh side chat) | the same id twice; not a UUID |
+| 3 | `session/update` during the prompt | at least one `agent_thought_chunk`, then at least one `agent_message_chunk` with non-empty text, all tagged with the session id from 2 | no updates; empty message; updates for another session |
+| 4 | `session/prompt` response | `stopReason == "end_turn"` **and** the streamed text contains neither `[mock link]` nor `not paired` | `[mock link]` (still mock); a "not paired" message with `end_turn` (the trap — see the failure table above); a JSON-RPC error |
+| 5 | `_ai.apothic/muse/link/status` | `transport: "real"`, `paired: true`, `registered: true`, `node_id` non-empty, `detail: "live Link"` | `registered: false`; `paired: false`; `detail: "real transport, not started"`; transport mock |
+| 6 | `_ai.apothic/muse/link/exists` `{session_id}` | `exists: true` for the id used in 2–4 | `false` — Muse never saw that side chat, so row 4's reply did not come from it |
+| 7 | `_ai.apothic/muse/link/ask` `{message, session_id}` | a non-empty reply, no `[mock link]`, back inside 120 s | `timed out after 120s waiting for Muse's reply`; mock's reply text |
+| 8 | `_ai.apothic/muse/link/history` `{session_id}` | `events` non-empty and at most 50; at least one event whose text equals row 4's reply; raw event field names are **operator to confirm** | empty (the subscription started after the reply — Link has no backlog); more than 50; no matching text |
+| 9 | `_ai.apothic/muse/device/health` | `hostname` equals the paired device's **own** hostname, read on that machine rather than the client; `uptime_s` a positive integer that **increases** ≥5 s later; `load` a list of 1–3 numbers; `memory_mb.total > 0`; `disk_gb.total > 0`; a missing `temperature_c` is not a failure (no thermal zone) | another machine's hostname; an unchanged or lower `uptime_s` (canned values); `{"ok": false, "error": …}` |
+| 10 | `_ai.apothic/muse/device/system_run` `{command: "echo muse-smoke"}` | `exit_code: 0`, `timed_out: false`, `stdout` containing `muse-smoke` | any non-zero exit; `timed_out: true`; a missing `exit_code` |
+| 11 | `_ai.apothic/muse/device/system_run` `{command: "exit 3"}` | `exit_code: 3`, `ok: false` | `exit_code: 0` (the status is not carried) or `ok: true` |
+| 12 | `_ai.apothic/muse/device/file_write` then `device/file_read` on one known absolute path (e.g. `$HOME/.muse-smoke`) | `file_write` with `final: true` and `sha256` returns `complete: true`, `size` equal to the byte length, the same `sha256`; `file_read` returns `data_b64` that base64-decodes byte-for-byte to what was written, with `eof: true` and `size` equal to the length | `sha256 mismatch; write discarded`; `path must be absolute`; `chunk larger than 65536 bytes`; any read-back difference |
+| 13 | `_ai.apothic/muse/device/pair` (must refuse) | `ok: false`, `command == "musegadget pair"`, `error` naming `musegadget pair` | anything that opens a pairing window, blocks, or asks an agent for a token |
+| 14 | `_ai.apothic/muse/device/info` (optional, needs the `musegadget` CLI) | `exit_code: 0` and `stdout` naming this device and its pairing state | `musegadget CLI not installed` |
+| 15 | The Muse app's Devices list | **operator to confirm**: whether it shows muse-core's own Link session (muse-core registers as its own device, `DeviceDescription`) alongside the service's — the SDK docs cover one gadget's setup, not two links for one device | — |
+
+**Rows 9–12 answer from this machine, not over the Link.** The `device/*` extensions call
+`DeviceCommands` in `muse-core/src/muse_core/device.py` directly, so they pass identically in
+mock mode: they are a check of the device command surface Muse drives, **not** a liveness probe
+for the Link. Liveness is rows 4–6; the rest is what that Link is supposed to be able to drive.
+
+### What this test does not prove
+
+- **Not an ESP32 or other BLE gadget.** Live Link here pairs a Linux host running the SDK; the
+  hardware press path (`pairing_policy: confirm_press`) is a different device class
+  (`protocols/README.md`).
+- **Not Muse→machine invocation over the Link.** Commands arriving from Muse are served either
+  by muse-core's own `LinkSession(run_command=executor.run)` or by the `musegadget` service;
+  watch `sudo journalctl -u musegadget -f` and record which one answered — **operator to
+  confirm**.
+- **Not voice, video or haptics.** Those have their own paths and their own docs
+  (`protocols/README.md`, `linux/README.md`).
+- **Not one pairing driving many side chats at once.** `muse-core/src/muse_core/link.py` flags
+  that case as unverified; the mock models the documented behaviour, the real transport
+  reports only what it observes.
+
+### Claiming a live result
+
+A live-Link claim must name two things: **the paired device** (`link/status.node_id` plus the
+hostname `device/health` reports) and **who paired it**. Without both, the result is a
+**mock**-mode result, whatever `MUSE_LINK_TRANSPORT` said.
 
 ## 🐑 herdr space
 
