@@ -31,6 +31,12 @@ func fixture(t *testing.T, sessionID string, entries []chats.Entry) Model {
 		SessionID: sessionID, Transport: "mock",
 		Chats: chats.Index{Entries: entries},
 	})
+	// Pin the tier: the process default depends on the terminal the tests happen
+	// to run in, and these frames must not change with it. Mono is tested on its
+	// own, by name.
+	m.tokens = NewTokens(Tier256, Dark)
+	m.glyphs = GlyphsFor(Tier256)
+	m.styles = stylesForTokens(m.tokens)
 	return m
 }
 
@@ -161,13 +167,13 @@ func TestRailDotHasATextForm(t *testing.T) {
 	m = sized(t, m, 120, 20)
 	m.working = true
 	rail := plain(m.railBlock(RailWidth, 18))
-	if !strings.Contains(rail, "Chats") || !strings.Contains(rail, "•") {
+	if !strings.Contains(rail, "Chats") || !strings.Contains(rail, "●") {
 		t.Fatalf("rail does not mark the working Chats entry:\n%s", rail)
 	}
-	if !strings.Contains(rail, "• running") {
+	if !strings.Contains(rail, "● running") {
 		t.Fatalf("rail dot has no text form:\n%s", rail)
 	}
-	if !strings.Contains(rail, "≡ Menu") {
+	if !strings.Contains(rail, "› Menu") {
 		t.Fatalf("rail has no hamburger at the foot:\n%s", rail)
 	}
 	// Every rail line is exactly the rail width.
@@ -298,7 +304,7 @@ func TestMenuOwnsItsKeys(t *testing.T) {
 	if m.menu.kind != menuNone {
 		t.Fatal("esc did not close the menu")
 	}
-	if len(m.messages) != len(startLines(Start{SessionID: "chat-1", Transport: "mock"})) {
+	if len(m.messages) != len(startLines(Start{SessionID: "chat-1", Transport: "mock"}, m.tokens, m.glyphs)) {
 		t.Fatalf("a menu key leaked into the transcript: %v", m.messages)
 	}
 }
@@ -370,12 +376,12 @@ func goldenEntries() []chats.Entry {
 
 // The wide layout: rail, chats column and conversation side by side, with the
 // main chat pinned above the side chats.
-const goldenWide = `✦ muse · session chat-mai… · link: mock · paired: no · theme: dark
->Chats   │⌕ Search chats…               │Muse  Fix the build
- Search  │  menu: archived (1)          │● connected · ready
+const goldenWide = `✦ muse · quality: 256 · session chat-mai… · link: mock · paired: no · theme: da…
+>Chats   │Search chats…                 │✦ muse  Fix the build
+ Search  │  menu: archived (1)          │— ready · connected
  Feed    │──────────────────────────────│
  Ideas   │ MAIN CHAT                    │Connected to muse-core over ACP. Sessio
- Goals   │>   Fix the build             │n chat-mai… — a fresh Muse side chat.
+ Goals   │>   Fix the build             │n chat-mai... - a fresh Muse side chat.
  Library │──────────────────────────────│Type a message, or /help for Muse comma
  Devices │ SIDE CHATS              + new│nds.
          │    Read the plan             │
@@ -383,7 +389,7 @@ const goldenWide = `✦ muse · session chat-mai… · link: mock · paired: no 
          │                              │╭─────────────────────────────────────╮
          │                              ││ > Message Muse…  ( /help for comma… │
          │                              │╰─────────────────────────────────────╯
-≡ Menu   │                              │enter send · esc cancel · ctrl+n new ·…`
+› Menu   │                              │enter send · esc cancel · ctrl+n new ·…`
 
 func TestGoldenWideLayout(t *testing.T) {
 	m := sized(t, fixture(t, "chat-main-1", goldenEntries()), 80, 14)
@@ -394,18 +400,18 @@ func TestGoldenWideLayout(t *testing.T) {
 
 // The collapsed layout below the full threshold: the chats column is gone, the
 // rail stays, and the conversation takes the rest.
-const goldenCollapsed = `✦ muse · session chat-mai… · link: mock…
->Chats   │Muse  Fix the build
- Search  │● connected · ready
+const goldenCollapsed = `✦ muse · quality: 256 · session chat-ma…
+>Chats   │✦ muse  Fix the build
+ Search  │— ready · connected
  Feed    │
- Ideas   │ Muse side chat.
+ Ideas   │sh Muse side chat.
  Goals   │Type a message, or /help for M
  Library │use commands.
  Devices │
          │╭────────────────────────────╮
          ││ > Message Muse…  ( /help … │
          │╰────────────────────────────╯
-≡ Menu   │enter send · esc cancel · ctr…`
+› Menu   │enter send · esc cancel · ctr…`
 
 func TestGoldenCollapsedLayout(t *testing.T) {
 	m := sized(t, fixture(t, "chat-main-1", goldenEntries()), 40, 12)
@@ -416,7 +422,7 @@ func TestGoldenCollapsedLayout(t *testing.T) {
 
 // The empty state: no chats recorded. It says so, and it does not draw a row
 // for the open session the index has not recorded.
-const goldenEmpty = `⌕ Search chats…
+const goldenEmpty = `Search chats…
   menu: archived (0)
 ──────────────────────────────
  MAIN CHAT
@@ -425,7 +431,7 @@ const goldenEmpty = `⌕ Search chats…
  SIDE CHATS              + new
   (no side chats)
 
- (this chat is not recorded y…
+ (this chat is not recorded...
 
 `
 
@@ -438,14 +444,14 @@ func TestGoldenEmptyChatList(t *testing.T) {
 
 // A chat list with a running dot and a waiting mark. Both marks carry a word,
 // so neither depends on colour or on the glyph alone.
-const goldenStates = `⌕ Search chats…
+const goldenStates = `Search chats…
   menu: archived (1)
 ──────────────────────────────
  MAIN CHAT
-  ? Fix the build         wait
+  ◐ Fix the build         wait
 ──────────────────────────────
  SIDE CHATS              + new
-> • Read the plan          run
+> ● Read the plan          run
 
 
 
@@ -464,7 +470,7 @@ func TestGoldenRunningAndWaitingMarks(t *testing.T) {
 }
 
 // The per-chat menu: Make main chat, Pin, Rename, Archive, Close.
-const goldenChatMenu = `⌕ Search chats…
+const goldenChatMenu = `Search chats…
   menu: archived (1)
 ──────────────────────────────
  Chat menu · Fix the build
