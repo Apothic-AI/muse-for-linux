@@ -18,6 +18,13 @@ subscription is live-only with no backlog, and one pairing driving many
 side chats concurrently is unverified — the mock transport models the
 documented behaviour, the real one reports what it actually observes.
 
+A third transport, :class:`muse_core.service_link.ServiceLinkTransport`, is
+selected with ``MUSE_LINK_TRANSPORT=service``: it speaks to the running
+``musegadget`` service's socket and reads no pairing or token state at all
+(``docs/design/provisioning.md`` §3). It is additive while the direct
+transport above is still what passes live; ``swarm-erj.45`` removes the
+workaround.
+
 No token is ever requested, stored, or printed by this module. Pairing is
 done with the official ``musegadget`` CLI/installer, by Tom.
 """
@@ -1069,4 +1076,11 @@ def make_transport(kind: str | None = None) -> LinkTransport:
         return RealLinkTransport()
     if kind == "mock":
         return MockLinkTransport()
-    raise ValueError(f"unknown MUSE_LINK_TRANSPORT={kind!r} (want mock|real)")
+    if kind == "service":
+        # Additive: the direct transport above still passes live traffic and
+        # stays selectable as "real" until swarm-erj.45 removes the workaround.
+        from .service_link import ServiceLinkTransport
+
+        return ServiceLinkTransport()
+    raise ValueError(f"unknown MUSE_LINK_TRANSPORT={kind!r} "
+                     "(want mock|real|service)")

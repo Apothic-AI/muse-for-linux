@@ -1,0 +1,426 @@
+"""The Link through the running ``musegadget`` service's local socket.
+
+``docs/design/provisioning.md`` §3: the service already holds the single live
+Link session and is the only thing that refreshes the device token, so
+muse-core's credential on this path is a **socket connection**, never a copy of
+pairing state. This module is the transport for that, and it reads no
+``pairing.json``, no ``identity.json`` and no token of any kind —
+``tests/test_service_link.py`` grep-gates this file for exactly those names.
+
+What the SDK's socket actually carries, checked against ``service.py``:
+
+``ask``
+    ``{"message": ..., "session_id": ..., "wait": N}`` — the service runs the
+    SDK's own ``send_and_wait`` (fresh-chat 404 handling, fragment
+    accumulation, ``message_done``) and answers with one JSON line carrying
+    ``reply``/``detail``/``partial``. No reply is assembled here and none is
+    invented: a missing ``reply`` is an error, never ``""`` and never a
+    fragment.
+``send``
+    ``{"message": ..., "session_id": ...}`` with no ``wait``.
+live events
+    ``{"op": "subscribe_chat", "session_id": ...}`` → NDJSON ``ready`` /
+    ``chat_event`` / terminal ``error``.
+Muse's name
+    ``{"op": "muse_name"}``.
+
+What the socket does **not** carry is stated rather than faked (see
+:data:`GAPS_NOTE`): ``open_side_chat`` (``exists``), voice notes, and any
+replayable history backlog. ``swarm-erj.46`` is where those get finished.
+
+The direct transport (:class:`muse_core.link.RealLinkTransport`) is untouched:
+this one is additive and selected with ``MUSE_LINK_TRANSPORT=service`` until
+``swarm-erj.45`` removes the direct-read workaround.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import pathlib
+
+from .link import (
+    MAX_HISTORY_EVENTS,
+    LinkError,
+    LinkNotPaired,
+    LinkStatus,
+    LinkTransport,
+    LinkUnavailable,
+    _Subscription,
+    _await_or_cancel,
+    _check_cancel,
+    _event_kind,
+    _event_payload,
+)
+
+#: The service's socket; the SDK's own default (``musegadget/config.py``).
+DEFAULT_SOCKET_PATH = "/run/musegadget/musegadget.sock"
+
+#: The SDK's env override for that path (``musegadget.config.SOCKET_ENV``).
+SOCKET_ENV = "MUSEGADGET_SOCKET"
+
+CONNECT_TIMEOUT_S = 5.0
+#: A request that does not wait for a reply (``send``, ``muse_name``).
+READ_TIMEOUT_S = 30.0
+#: Read grace past ``wait``, as the CLI uses: the service answers after its wait.
+READ_GRACE_S = 30.0
+#: The service's own cap on a waiting request (``service.MAX_WAIT_S``).
+MAX_WAIT_S = 600
+MAX_RECONNECTS = 3
+RECONNECT_BACKOFF_S = 0.25
+STATUS_TIMEOUT_S = 2.0
+
+#: The one sentence the service uses for a revoked/unmade pairing.
+UNPAIRED = "not connected to the Muse"
+
+#: What this transport cannot do yet, said in ``status().detail`` rather than
+#: silently degrading to a False/empty answer.
+GAPS_NOTE = "socket gaps: exists, voice, history backlog (swarm-erj.46)"
+
+
+class ServiceLinkTransport(LinkTransport):
+    """Link over the musegadget service socket. No pairing file, no token."""
+
+    kind = "service"
+
+    def __init__(self, socket_path: str | os.PathLike | None = None) -> None:
+        self._path = pathlib.Path(
+            socket_path or os.environ.get(SOCKET_ENV) or DEFAULT_SOCKET_PATH)
+        self._started = False
+        self._buffers: dict[str, list[dict]] = {}
+        self._subs: dict[str, _Subscription] = {}
+        self._ask_locks: dict[str, asyncio.Lock] = {}
+        self._muse_name: str | None = None
+        self._activity: str | None = None   # agent.status activity_text
+        self._note: str | None = None       # last honest note, for status
+        self._state = "not started"         # reachable|unpaired|down|denied
+
+    @property
+    def socket_path(self) -> pathlib.Path:
+        """Where this transport looks for the service."""
+        return self._path
+
+    # -- lifecycle ------------------------------------------------------
+    async def start(self) -> None:
+        """Probe the service. Raises LinkUnavailable/LinkNotPaired, no traceback."""
+        if self._started:
+            return
+        reply = await self._request({"op": "muse_name"}, timeout_s=CONNECT_TIMEOUT_S)
+        if not reply.get("ok"):
+            raise self._refused(reply)
+        name = reply.get("muse_name")
+        self._muse_name = name if isinstance(name, str) and name else None
+        self._state = "reachable"
+        self._started = True
+
+    async def close(self) -> None:
+        tasks = [sub.task for sub in self._subs.values()
+                 if sub.task is not None and not sub.task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._started = False
+
+    # -- socket ---------------------------------------------------------
+    async def _connect(self):
+        """Open one connection, or raise the one honest sentence for why not."""
+        try:
+            return await asyncio.wait_for(
+                asyncio.open_unix_connection(str(self._path)),
+                timeout=CONNECT_TIMEOUT_S)
+        except (FileNotFoundError, ConnectionRefusedError, NotADirectoryError) as exc:
+            self._state = "down"
+            raise LinkUnavailable(self._not_running()) from exc
+        except PermissionError as exc:
+            self._state = "denied"
+            raise LinkUnavailable(
+                f"cannot open {self._path}: this account is not in the "
+                "musegadget command group; add the account to that group and "
+                "log in again") from exc
+        except asyncio.TimeoutError:
+            self._state = "down"
+            raise LinkUnavailable(self._not_running()) from None
+        except OSError as exc:
+            self._state = "down"
+            raise LinkUnavailable(
+                f"could not reach the musegadget service at {self._path}: {exc}"
+            ) from exc
+
+    def _not_running(self) -> str:
+        return (f"the musegadget service is not running at {self._path}; start "
+                "musegadget.service (systemctl start musegadget) and try again")
+
+    async def _read_line(self, reader, timeout_s: float,
+                         cancel: "asyncio.Event | None" = None) -> bytes:
+        """One line, a timeout, or the caller's cancel — never a hung Esc."""
+        read = asyncio.ensure_future(reader.readline())
+        waiter = None if cancel is None else asyncio.ensure_future(cancel.wait())
+        try:
+            pending = {read} if waiter is None else {read, waiter}
+            done, _ = await asyncio.wait(pending, timeout=timeout_s,
+                                         return_when=asyncio.FIRST_COMPLETED)
+            if read in done:
+                return read.result()
+            _check_cancel(cancel)  # a set cancel raises LinkCancelled
+            raise LinkError(
+                f"the musegadget service at {self._path} did not answer within "
+                f"{timeout_s:g}s")
+        finally:
+            for task in (read, waiter):
+                if task is not None and not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
+    async def _request(self, payload: dict, *, timeout_s: float,
+                       cancel: "asyncio.Event | None" = None) -> dict:
+        """Send one request line, read one reply line."""
+        reader, writer = await self._connect()
+        try:
+            writer.write(json.dumps(payload).encode() + b"\n")
+            await writer.drain()
+            line = await self._read_line(reader, timeout_s, cancel)
+            if not line:
+                raise LinkError(
+                    f"the musegadget service at {self._path} closed the "
+                    "connection without answering")
+            try:
+                reply = json.loads(line)
+            except ValueError:
+                raise LinkError(
+                    "the musegadget service sent an answer that is not JSON"
+                ) from None
+            if not isinstance(reply, dict):
+                raise LinkError(
+                    "the musegadget service sent an answer that is not an object")
+            return reply
+        finally:
+            writer.close()
+
+    def _refused(self, reply: dict) -> LinkError:
+        """The error one refused request maps to: a sentence, not a code."""
+        error = str(reply.get("error") or "the musegadget service refused the request")
+        if UNPAIRED in error:
+            self._state = "unpaired"
+            self._note = (
+                "this device is no longer paired with Muse; open the Muse app's "
+                "Settings > Devices and pair this device again (musegadget pair)")
+            return LinkNotPaired(self._note)
+        if reply.get("sent") == "unknown":
+            return LinkError(f"Muse may not have received the message: {error}")
+        return LinkError(error)
+
+    # -- primitives -----------------------------------------------------
+    async def send(self, message: str, session_id: str | None = None) -> dict:
+        payload: dict = {"message": message}
+        if session_id:
+            payload["session_id"] = session_id
+        reply = await self._request(payload, timeout_s=READ_TIMEOUT_S)
+        if not reply.get("ok"):
+            raise self._refused(reply)
+        self._state = "reachable"
+        return {"ok": True, "sent": True, "session_id": session_id,
+                "transport": "service", "result": reply}
+
+    async def ask(self, message: str, session_id: str, timeout_s: float = 120,
+                  cancel: asyncio.Event | None = None) -> str:
+        """Send and wait, in one request: the service joins the fragments.
+
+        The service runs the SDK's own ``send_and_wait``, so the reply that
+        comes back is the whole answer Muse gave — not one ``delta.text_append``
+        fragment, and not a failure string dressed up as text.
+        """
+        lock = self._ask_locks.setdefault(session_id, asyncio.Lock())
+        _check_cancel(cancel)
+        # One waiter per chat: Muse's replies do not name their message.
+        async with lock:
+            _check_cancel(cancel)
+            wait = max(1, min(int(round(timeout_s)), MAX_WAIT_S))
+            payload: dict = {"message": message, "wait": wait}
+            if session_id:
+                payload["session_id"] = session_id
+            reply = await self._request(payload, timeout_s=wait + READ_GRACE_S,
+                                        cancel=cancel)
+            if not reply.get("ok"):
+                raise self._refused(reply)
+            text = reply.get("reply")
+            if not isinstance(text, str):
+                detail = reply.get("detail") or "the service gave no reason"
+                raise LinkError(
+                    f"Muse gave no answer on chat {session_id} after {wait}s "
+                    f"({detail})")
+            self._state = "reachable"
+            if reply.get("partial"):
+                self._note = (f"chat {session_id}: Muse was still answering after "
+                              f"{wait}s; returned the text it had")
+            return text
+
+    # -- live events ----------------------------------------------------
+    def _buffer(self, session_id: str, event: dict) -> None:
+        buf = self._buffers.setdefault(session_id, [])
+        buf.append(event)
+        del buf[: -MAX_HISTORY_EVENTS:]
+        if _event_kind(event) == "agent.status":
+            activity = _event_payload(event).get("activity_text")
+            if isinstance(activity, str) and activity.strip():
+                self._activity = activity.strip()
+
+    def _ensure_subscriber(self, session_id: str) -> _Subscription:
+        """Start the chat's socket subscription unless it is running."""
+        sub = self._subs.get(session_id)
+        if sub is not None and not sub.finished:
+            return sub
+        self._buffers.setdefault(session_id, [])
+        sub = _Subscription(session_id)
+        sub.task = asyncio.create_task(self._pump(sub))
+        self._subs[session_id] = sub
+        return sub
+
+    async def _pump(self, sub: _Subscription) -> None:
+        """Stream one chat's events, reconnecting with backoff on a dropped socket.
+
+        Three outcomes, each with its own honest state: ``ready`` (the Link is
+        open), a bounded reconnect while the service is unreachable, and a
+        terminal record recorded on the subscription and in ``status``.
+        """
+        attempts = 0
+        while True:
+            writer = None
+            try:
+                reader, writer = await self._connect()
+                request: dict = {"op": "subscribe_chat"}
+                if sub.session_id:
+                    request["session_id"] = sub.session_id
+                writer.write(json.dumps(request).encode() + b"\n")
+                await writer.drain()
+                while True:
+                    line = await reader.readline()
+                    if not line:
+                        raise ConnectionError(
+                            "the musegadget service closed the chat subscription")
+                    record = json.loads(line)
+                    kind = record.get("type") if isinstance(record, dict) else None
+                    if kind == "ready":
+                        if attempts:
+                            self._note = (f"chat {sub.session_id}: Link reconnected "
+                                          f"after {attempts} attempt(s)")
+                        attempts = 0
+                        sub.opened.set()
+                        continue
+                    if kind == "chat_event":
+                        event = record.get("event")
+                        if isinstance(event, dict):
+                            self._buffer(sub.session_id, event)
+                        continue
+                    if kind == "error":
+                        error = str(record.get("error")
+                                    or "the service ended the chat subscription")
+                        if UNPAIRED in error:
+                            sub.error = LinkNotPaired(
+                                "this device is no longer paired with Muse; open the "
+                                "Muse app's Settings > Devices and pair this device "
+                                "again (musegadget pair)")
+                        else:
+                            sub.error = LinkError(error)
+                        self._note = (f"chat {sub.session_id}: subscription ended: "
+                                      f"{_stream_sentence(sub.error)}")
+                        return
+                    # An unknown record type is not an event and not a reply.
+                    self._note = (f"chat {sub.session_id}: ignored a socket record of "
+                                  f"type {kind!r}")
+            except asyncio.CancelledError:
+                raise
+            except (LinkError, OSError, ConnectionError, ValueError) as exc:
+                if attempts < MAX_RECONNECTS:
+                    attempts += 1
+                    self._note = (f"chat {sub.session_id}: {_stream_sentence(exc)}; "
+                                  f"reconnecting ({attempts}/{MAX_RECONNECTS})")
+                    await _await_or_cancel(RECONNECT_BACKOFF_S * attempts)
+                    continue
+                sub.error = exc
+                self._note = (f"chat {sub.session_id}: {_stream_sentence(exc)}; "
+                              "gave up after "
+                              f"{MAX_RECONNECTS} reconnect attempt(s)")
+                return
+            finally:
+                if writer is not None:
+                    writer.close()
+
+    # -- the rest of the interface --------------------------------------
+    async def exists(self, session_id: str) -> bool:
+        """Unknown here, and says so: ``open_side_chat`` is not on the socket.
+
+        False would claim the chat does not exist; True would claim a resume
+        that cannot be replayed. Neither is true, so this refuses instead of
+        guessing (swarm-erj.46 finishes it).
+        """
+        raise LinkUnavailable(
+            "the musegadget service socket cannot say whether a chat exists yet, "
+            f"so session/load cannot resume {session_id!r} on this transport "
+            "(swarm-erj.46)")
+
+    async def history(self, session_id: str) -> list[dict]:
+        """Live events observed on this process's subscription — no backlog.
+
+        The socket is live-only, like the direct Link, so nothing is replayed.
+        """
+        self._ensure_subscriber(session_id)
+        await asyncio.sleep(0.1)
+        return [dict(e) for e in self._buffers.get(session_id, [])[-MAX_HISTORY_EVENTS:]]
+
+    async def events(self, session_id: str) -> list[dict]:
+        return await self.history(session_id)
+
+    async def voice(self, wav_b64: str, session_id: str | None,
+                    message: str = "") -> dict:
+        raise LinkUnavailable(
+            "voice notes need the direct Link and are not available on the "
+            "service socket yet (swarm-erj.46)")
+
+    async def status(self) -> LinkStatus:
+        paired = False
+        registered = False
+        state = self._state
+        notes: list[str] = []
+        try:
+            reply = await self._request({"op": "muse_name"},
+                                        timeout_s=STATUS_TIMEOUT_S)
+            if reply.get("ok"):
+                # The service holds the pairing and is connected to Muse.
+                state, paired, registered = "reachable", True, True
+                name = reply.get("muse_name")
+                if isinstance(name, str) and name:
+                    self._muse_name = name
+            elif UNPAIRED in str(reply.get("error") or ""):
+                state = "unpaired"
+                notes.append(self._refused(reply).args[0])
+            else:
+                state = "error"
+                notes.append(str(reply.get("error") or "the service refused the probe"))
+        except LinkError as exc:
+            state = "down"
+            notes.append(str(exc))
+        if self._activity:
+            notes.append(f"Muse: {self._activity}")
+        if self._note and self._note not in notes:
+            notes.append(self._note)
+        notes.append(GAPS_NOTE)
+        detail = f"musegadget service at {self._path} ({state}); " + "; ".join(notes)
+        return LinkStatus(
+            transport="service",
+            paired=paired,
+            registered=registered,
+            muse_name=self._muse_name,
+            node_id=None,  # the socket never exposes the device identity
+            detail=detail,
+        )
+
+
+def _stream_sentence(exc: BaseException) -> str:
+    """One sentence for a stream's end — the same wording in logs and status."""
+    if isinstance(exc, LinkError):
+        return str(exc)
+    return f"the chat subscription ended ({type(exc).__name__})"
