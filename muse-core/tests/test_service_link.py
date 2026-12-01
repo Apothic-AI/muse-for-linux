@@ -26,8 +26,8 @@ import muse_core.service_link as service_link_module
 from muse_core.link import (LinkCancelled, LinkError, LinkNotPaired,
                             LinkUnavailable, MockLinkTransport,
                             RealLinkTransport, make_transport)
-from muse_core.service_link import (MAX_WAIT_S, GAPS_NOTE,
-                                    ServiceLinkTransport)
+from muse_core.service_link import (MAX_WAIT_S, GAPS_NOTE, HISTORY_NOTE,
+                                    VOICE_GAP, ServiceLinkTransport)
 
 
 async def respond(writer, payload: dict) -> None:
@@ -297,21 +297,120 @@ async def test_ask_stops_when_the_caller_cancels(service):
 
 # -- the gaps, said out loud ----------------------------------------------
 
-async def test_the_socket_gaps_are_stated_not_faked(service):
+# -- exists: answered from the service, never guessed --------------------
+
+async def test_exists_is_true_when_muse_accepts_the_subscription(service):
+    """The look-up and the subscription are the same request (open_side_chat)."""
+    asked: list[dict] = []
+
+    async def handler(request, reader, writer):
+        asked.append(request)
+        await respond(writer, {"type": "ready"})
+        await service.closed.wait()
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+
+    assert await link.exists("chat-12") is True
+    assert asked[0] == {"op": "subscribe_chat", "session_id": "chat-12"}
+    await link.close()
+
+
+async def test_exists_is_false_only_when_the_service_says_404(service):
+    async def handler(request, reader, writer):
+        await respond(writer, {"type": "error",
+                               "error": "Muse request /chat/subscribe failed: HTTP 404"})
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+
+    assert await link.exists("no-such-chat") is False
+
+
+async def test_exists_raises_other_refusals_instead_of_returning_false(service):
+    """A 500 is not 'no such chat': False would be a claim we cannot make."""
+    async def handler(request, reader, writer):
+        await respond(writer, {"type": "error",
+                               "error": "Muse request /chat/subscribe failed: HTTP 500"})
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+
+    with pytest.raises(LinkError) as raised:
+        await link.exists("chat-13")
+    assert "HTTP 500" in str(raised.value)
+
+
+async def test_exists_never_returns_true_for_a_chat_it_cannot_see(service, monkeypatch):
+    """Silence, a closed socket, a missing service: never True."""
+    monkeypatch.setattr(service_link_module, "EXISTS_TIMEOUT_S", 0.2)
+
+    async def silent(request, reader, writer):
+        await service.closed.wait()      # no record at all
+
+    service.handler = silent
+    quiet = ServiceLinkTransport(service.path)
+    with pytest.raises(LinkError) as raised:
+        await quiet.exists("chat-14")
+    assert "did not answer" in str(raised.value)
+
+    async def close(request, reader, writer):
+        return                           # EOF, no answer
+
+    service.handler = close
+    shut = ServiceLinkTransport(service.path)
+    with pytest.raises(LinkError) as raised:
+        await shut.exists("chat-15")
+    assert "closed the connection" in str(raised.value)
+
+    missing = ServiceLinkTransport(service.path / "nope")
+    with pytest.raises(LinkUnavailable):
+        await missing.exists("chat-16")
+
+
+async def test_exists_maps_an_unpaired_service_to_the_re_pair_sentence(service):
+    async def handler(request, reader, writer):
+        await respond(writer, {"type": "error", "error": "not connected to the Muse"})
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+
+    with pytest.raises(LinkNotPaired) as raised:
+        await link.exists("chat-17")
+    assert "no longer paired" in str(raised.value)
+
+
+async def test_history_is_empty_but_says_it_is_live_only(service):
+    async def handler(request, reader, writer):
+        await respond(writer, {"type": "ready"})
+        await service.closed.wait()
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+
+    assert await link.history("chat-18") == []
+    assert "live-only" in HISTORY_NOTE and "no backlog" in HISTORY_NOTE
+    await link.close()
+
+
+async def test_voice_is_a_sentence_not_an_acp_error(service):
     service.handler = answering({"ok": True, "reply": "x"})
     link = ServiceLinkTransport(service.path)
 
-    with pytest.raises(LinkUnavailable) as raised:
-        await link.exists("chat-12")
-    assert "cannot say whether a chat exists" in str(raised.value)
-    assert "swarm-erj.46" in str(raised.value)
+    answer = await link.voice("", "chat-19")
 
-    with pytest.raises(LinkUnavailable) as raised:
-        await link.voice("", "chat-12")
-    assert "voice notes need the direct Link" in str(raised.value)
+    assert answer == {"ok": False, "unsupported": True, "sentence": VOICE_GAP}
+    assert "voice notes need the direct Link" in answer["sentence"]
+
+
+async def test_the_gaps_are_named_in_status(service):
+    service.handler = answering({"ok": True, "reply": "x"})
+    link = ServiceLinkTransport(service.path)
 
     status = await link.status()
+
     assert GAPS_NOTE in status.detail
+    assert "exists" not in GAPS_NOTE      # it is answered now, not a gap
 
 
 # -- the gates: additive selection, and no pairing/token state ------------

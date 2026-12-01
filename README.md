@@ -105,7 +105,7 @@ Full table with SDK sources: see [`muse-core/README.md`](muse-core/README.md).
 | Deprecated env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=service` | `MUSE_LINK_TRANSPORT=real` |
 | Pairing / token | None — in-memory, deterministic | None: the running `musegadget` service holds the Link session and the token, and muse-core reads no pairing state | Paired gadget required, and the account must be able to read `/var/lib/musegadget`: the fallback owns the Link session itself |
 | Replies | Labelled `[mock link]` | Your live Muse | Your live Muse |
-| Gap | — | `link/exists`, voice notes and a history backlog are not on the service socket yet (`swarm-erj.46`); `link/status` says so | none of those, at the cost of pairing state permissions |
+| Gap | — | Voice notes and a history backlog have no socket op (`swarm-erj.46`, upstream ask `swarm-931`); `link/status` says so. `link/exists` **is** answered: a probe subscription's `ready` (2xx) or `error` (HTTP 404) | none of those, at the cost of pairing state permissions |
 
 muse-core never asks for, stores, or prints a token: pairing is the operator's
 step, never a lane's. The runbook is [Live Link](#-live-link-operator-only) below.
