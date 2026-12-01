@@ -19,9 +19,15 @@ def agent():
     return MuseAgent(link=MockLinkTransport(), device=DeviceCommands())
 
 
-def test_transport_selection_defaults_to_mock(monkeypatch):
+def test_transport_selection_defaults_to_real_and_mock_is_explicit(monkeypatch):
+    """``--transport`` is the selector; absence means real (swarm-erj.34).
+
+    The old default was mock, which meant a forgotten flag silently gave a
+    user a mock conversation instead of a working gadget.
+    """
     monkeypatch.delenv("MUSE_LINK_TRANSPORT", raising=False)
-    assert make_transport().kind == "mock"
+    assert make_transport().kind == "real"
+    assert make_transport("mock").kind == "mock"
 
 
 def test_extensions_advertised_in_capabilities():
