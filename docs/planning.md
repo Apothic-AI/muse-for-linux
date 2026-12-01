@@ -54,6 +54,18 @@ Two components are fine: the TUI plus muse-core. The shape is fixed:
   was a probe workaround only (Dec 1) and must not ship. Same for any
   other env-var workaround: if the app needs a path or a token, it finds
   it or asks for it inside the TUI.
+  *Status, measured (swarm-erj.25): this is a goal, not yet the code.*
+  `main.go` passes `os.Environ()` and `client.go` installs it verbatim,
+  so today the spawn path both sets and silently inherits twelve
+  variables (PYTHONPATH, MUSE_LINK_TRANSPORT, MUSE_MOCK_STATE_DIR,
+  XDG_STATE_HOME, MUSE_TUI_STATE_DIR, MUSE_GADGET_SDK_SRC,
+  MUSEGADGET_STATE_DIR, MUSEGADGET_SOCKET, HOME, PATH, the herdr pair,
+  and the passthrough itself). The replacement is flags plus an explicit
+  allowlist; the full table with its proving tests is
+  [docs/design/lifecycle.md](design/lifecycle.md) 6.2. The acceptance
+  command is `env -i ./muse-tui --headless --mock --prompt 'hello Muse'`,
+  which fails today because the state root refuses to resolve with HOME
+  unset — a real bug that test catches.
 - muse-core stays an ACP server over stdio; the TUI stays the ACP
   client. That boundary does not change — only who owns setup does.
 
@@ -154,17 +166,27 @@ In priority order. The real-mode fix comes first; the wizard second.
    `link.py` called `Identity.load_or_create()`; the SDK exposes
    module-level `load_or_create()`. Patch is in the working copy —
    land it with tests, do not lose it.
-3. **`websockets` dependency.** Missing from `~/.venvs/muse-core`
-   (installed 17.4 by hand Dec 1). Add it to muse-core's declared
-   dependencies so a fresh install has it.
-4. **Durable pairing-state access.** `/var/lib/musegadget/pairing.json`
-   is root-only (0700), so muse-core running as the user cannot read
-   it. The copy at `~/.musegadget-state` plus `MUSEGADGET_STATE_DIR`
-   was a probe workaround only — it goes stale on token refresh.
-   Design a durable solution (shared group/ACL on the real state dir,
-   or muse-core going through the already-running musegadget service
-   as the single Link session). Pick one, prove it survives a token
-   refresh, and remove the workaround.
+3. **`websockets` dependency — still needed for the direct-Link path.**
+   Missing from `~/.venvs/muse-core` (installed 17.4 by hand Dec 1). It
+   is declared by swarm-erj.23 because the real transport Tom is using
+   today speaks HTTP streams directly. Once swarm-erj.44 moves the Link
+   onto the service socket, muse-core imports neither websockets nor
+   cryptography on that path, and .23's real value becomes the
+   import-versus-declared test rather than the single line.
+4. **Durable pairing-state access — DECIDED (swarm-erj.26).**
+   muse-core stops touching pairing state at all and becomes a client of
+   the already-running musegadget service over
+   `/run/musegadget/musegadget.sock` (measured `srw-rw----` root:bitnom,
+   created 0660 by the SDK's service). The service is the single Link
+   session and the sole token refresher, so the app's credential is a
+   socket, not a token: there is no copy to go stale and no propagation
+   window. The `~/.musegadget-state` copy is rejected because rotation
+   replaces BOTH `access_token` and `refresh_token`, so the copy holds a
+   spent refresh token and cannot heal. Also rejected: an ACL on
+   `/var/lib/musegadget` (the SDK rewrites the file as a fresh 0600 inode
+   on every rotation, so the ACL dies exactly when it matters) and two
+   Link sessions (replies do not name their message). Full reasoning:
+   [docs/design/provisioning.md](design/provisioning.md) 3.
 5. **256 KiB subscribe event.** The SDK subscribe stream raised
    `ValueError: Muse chat event exceeds 256 KiB` after a live reply
    arrived. Check whether the pump handles that without losing the
