@@ -44,7 +44,7 @@ from acp.schema import (
     PromptCapabilities,
 )
 
-from . import herdr
+from . import herdr, legacy
 from .device import DeviceCommands, envelope
 from .extensions import EXTENSIONS, capability_meta
 from .identity import GUIDE
@@ -283,6 +283,23 @@ class MuseAgent(Agent):
             "started": self._started,
         }
 
+    async def _ext_forget_state_copy(self, p: dict) -> dict:
+        """Remove the retired pairing copy - only on request, only that path.
+
+        It holds credentials, so nothing here is automatic: the app must name
+        the exact path this process offered and pass ``confirm: true``. A
+        different path, a missing confirmation or a symlink is refused, and the
+        offer itself never deletes anything.
+        """
+        current = legacy.stale_state_copy()
+        if current is None:
+            return {"ok": False, "error": "there is no retired pairing copy to remove"}
+        if p.get("path") != str(current):
+            return {"ok": False, "path": str(current),
+                    "error": f"refusing: the retired copy is {current}; "
+                             "pass that exact path"}
+        return legacy.forget(current, confirmed=p.get("confirm") is True)
+
     # -- extension handlers: link ----------------------------------------
     async def _ext_send(self, p: dict) -> dict:
         await self._ensure_link()
@@ -318,7 +335,11 @@ class MuseAgent(Agent):
         return {"transport": status.transport, "paired": status.paired,
                 "registered": status.registered, "muse_name": status.muse_name,
                 "node_id": status.node_id, "detail": status.detail,
-                "endpoint": status.endpoint}
+                "endpoint": status.endpoint,
+                # The retired pairing copy is offered here, with its exact path.
+                # Nothing deletes it: the app shows the offer and calls
+                # core/forget-state-copy only when the user agrees.
+                "stale_state_copy": legacy.offer()}
 
     # -- extension handlers: device ---------------------------------------
     async def _device_result(self, method: str, call) -> dict:

@@ -32,6 +32,14 @@ EXTENSIONS: dict[str, dict] = {
         "params": [],
         "optional": [],
     },
+    "ai.apothic/muse/core/forget_state_copy": {
+        "group": "core",
+        "description": "Remove the retired ~/.musegadget-state pairing copy. "
+                       "Requires the exact path from link/status and "
+                       "confirm: true; nothing deletes it without that.",
+        "params": ["path"],
+        "optional": ["confirm"],
+    },
     # Link chat primitives (device -> Muse)
     "ai.apothic/muse/link/send": {
         "group": "link",
