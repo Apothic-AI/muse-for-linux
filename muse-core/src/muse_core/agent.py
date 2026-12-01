@@ -44,7 +44,7 @@ from acp.schema import (
     PromptCapabilities,
 )
 
-from . import herdr, legacy
+from . import herdr, legacy, surfaces
 from .device import DeviceCommands, envelope
 from .extensions import EXTENSIONS, capability_meta
 from .identity import GUIDE
@@ -282,6 +282,15 @@ class MuseAgent(Agent):
             "protocol": CORE_PROTOCOL,
             "started": self._started,
         }
+
+    async def _ext_surfaces(self, p: dict) -> dict:
+        """What this channel can read, and why not where it cannot.
+
+        Read from the SDK, not guessed: no Link path, chat event or service
+        socket op carries a feed, an idea, a goal, the library or a space, so
+        those panels get a reason instead of a fabricated empty list.
+        """
+        return {"ok": True, **surfaces.capability_map()}
 
     async def _ext_forget_state_copy(self, p: dict) -> dict:
         """Remove the retired pairing copy - only on request, only that path.

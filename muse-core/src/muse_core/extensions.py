@@ -32,6 +32,16 @@ EXTENSIONS: dict[str, dict] = {
         "params": [],
         "optional": [],
     },
+    "ai.apothic/muse/core/surfaces": {
+        "group": "core",
+        "description": "Which Muse-app surfaces this channel can read: a "
+                       "capability map with the reason and evidence for each, "
+                       "never invented content. Feed, Ideas, Goals, Library "
+                       "and Spaces are unsupported: the Link has no read for "
+                       "them (swarm-72k).",
+        "params": [],
+        "optional": [],
+    },
     "ai.apothic/muse/core/forget_state_copy": {
         "group": "core",
         "description": "Remove the retired ~/.musegadget-state pairing copy. "

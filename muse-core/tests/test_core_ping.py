@@ -35,6 +35,8 @@ PROJECT = PACKAGE.parent.parent  # muse-core/
 PING = "ai.apothic/muse/core/ping"
 #: The other core-group extension: the retired pairing copy (swarm-erj.45).
 FORGET = FORGET_EXTENSION
+#: The surface capability map (swarm-72k).
+SURFACES = "ai.apothic/muse/core/surfaces"
 
 #: The exact answer shape. Pinned so a field cannot disappear silently.
 PING_KEYS = {
@@ -194,8 +196,8 @@ def test_capability_meta_carries_protocol_and_version():
     assert meta["core_version"] == __version__
     assert re.fullmatch(r"\d+\.\d+\.\d+", meta["core_version"])
     assert meta["transport"] == "mock"
-    # The core group is exactly these two; order is not part of the contract.
-    assert set(meta["core"]) == {PING, FORGET}
+    # The core group is exactly these three; order is not part of the contract.
+    assert set(meta["core"]) == {PING, FORGET, SURFACES}
     assert f"_{PING}" in meta["extensions"]
     assert f"_{FORGET}" in meta["extensions"]
 
