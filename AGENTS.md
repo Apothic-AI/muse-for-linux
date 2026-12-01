@@ -10,8 +10,10 @@ A Muse desktop app for Linux, built as **two halves that speak ACP to each other
 `muse-tui` → ACP over stdio → `muse-core` → Link channel → Muse. One ACP session is one Muse
 side chat: `session/new` mints a UUID, `session/load` resumes that same chat.
 
-The top level is exactly `muse-core/`, `muse-tui/`, `README.md` — this is a **git-subrepo
-monorepo**. Each half is its own public repo carried as a subrepo; `.gitrepo` records the
+The top level is exactly `muse-core/`, `muse-tui/`, `README.md`, plus space-level material the
+operator adds: `AGENTS.md`, `docs/` (`docs/planning.md` is the product/design reference) and
+`.pi/` (mode deltas). Nothing else — no build output, no scratch files, no state. This is a
+**git-subrepo monorepo**. Each half is its own public repo carried as a subrepo; `.gitrepo` records the
 remote, branch and pinned commit. **Never hand-edit a `.gitrepo` file**, and clone a subrepo
 from its remote, never from a local path. Round trips go through the `git-subrepo-skill`.
 
