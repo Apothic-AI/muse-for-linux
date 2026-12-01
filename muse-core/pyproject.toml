@@ -4,7 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "muse-core"
-version = "0.1.0"
+# The version literal lives in src/muse_core/version.py and nowhere else.
+dynamic = ["version"]
 description = "ACP server for Muse over the gadget SDK Link channel"
 requires-python = ">=3.10"
 dependencies = [
@@ -17,6 +18,9 @@ muse-core = "muse_core.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "muse_core.version.__version__"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

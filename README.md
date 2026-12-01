@@ -86,6 +86,8 @@ surface as ACP extensions, per the official extensibility spec: custom
 methods starting with `_`, reverse-DNS prefix `ai.apothic/muse`, advertised
 in `capabilities._meta` at `initialize`. A generic ACP client ignores them.
 
+- **Core (lifecycle):** `core/ping` — liveness without a Muse turn or a
+  pairing (pid, uptime, transport, `protocol`, version)
 - **Link (device → Muse):** `link/send`, `link/ask`, `link/exists`,
   `link/history` (newest 50), `link/events`, `link/voice`, `link/status`
 - **Device (Muse → machine, what a paired gadget serves):**
@@ -263,7 +265,7 @@ Every row must hold. Any `FAIL` column hit fails the run.
 
 | # | Call | Pass (all of these) | Fail (any one of these) |
 | --- | --- | --- | --- |
-| 1 | `initialize` | `agentCapabilities._meta["ai.apothic/muse"].transport == "real"`; `extensions` has 16 entries (7 `link/*`, 9 `device/*`); `load_session: true` | transport `mock` or `unknown`; a missing method family |
+| 1 | `initialize` | `agentCapabilities._meta["ai.apothic/muse"].transport == "real"`; `extensions` has 17 entries (7 `link/*`, 9 `device/*`, 1 `core/*`); `protocol` is an integer; `load_session: true` | transport `mock` or `unknown`; a missing method family; no `protocol` |
 | 2 | `session/new` | `sessionId` is a UUID; a second call returns a **different** id (one session = one fresh side chat) | the same id twice; not a UUID |
 | 3 | `session/update` during the prompt | at least one `agent_thought_chunk`, then at least one `agent_message_chunk` with non-empty text, all tagged with the session id from 2 | no updates; empty message; updates for another session |
 | 4 | `session/prompt` response | `stopReason == "end_turn"` **and** the streamed text contains neither `[mock link]` nor `not paired` | `[mock link]` (still mock); a "not paired" message with `end_turn` (the trap — see the failure table above); a JSON-RPC error |

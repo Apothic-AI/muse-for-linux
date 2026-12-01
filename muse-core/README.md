@@ -147,6 +147,23 @@ so Muse can fetch it from either side.
 A failure keeps the same four keys and an empty payload, e.g.
 `{"ok": false, "method": "device.file_read", "payload": {}, "error": "[Errno 2] No such file or directory: '/nope'"}`.
 
+### Lifecycle — liveness and the wire contract
+
+| ACP extension | Answers |
+| --- | --- |
+| `_ai.apothic/muse/core/ping` | process liveness: `pid`, `uptime_s`, `started_at`, `transport`, `protocol`, `version`, `started`. Reads nothing outside the process — no Link, no SDK, no disk — so it answers while the gadget is unpaired. |
+
+`initialize` advertises the contract a client compares against, in
+`agentCapabilities._meta["ai.apothic/muse"]`:
+
+* **`protocol`** (integer, currently `1`) is the **only** compatibility gate.
+  It changes only for an incompatible change to the extension surface.
+* **`core_version`** (semver) is **diagnostic**: show it, do not refuse to talk
+  over a difference in it.
+
+Both come from `src/muse_core/version.py`, the one place the version string is
+written (packaging reads it via `dynamic = ["version"]`).
+
 ### Device → Muse — Link chat primitives (`LinkSession`)
 
 | ACP extension | SDK source |

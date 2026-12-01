@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -49,6 +51,12 @@ from .extensions import EXTENSIONS, capability_meta
 from .identity import GUIDE
 from .link import (LinkCancelled, LinkError, LinkNotPaired,
                    LinkTransport, make_transport)
+from .version import CORE_PROTOCOL, __version__
+
+# Process start, for core/ping's uptime. Module import happens once, when the
+# interpreter starts, so this is how long this core process has been alive.
+_STARTED_MONOTONIC = time.monotonic()
+_STARTED_AT = datetime.now(timezone.utc)
 
 
 class MuseAgent(Agent):
@@ -57,6 +65,10 @@ class MuseAgent(Agent):
     def __init__(self, link: LinkTransport | None = None,
                  device: DeviceCommands | None = None) -> None:
         self._link = link or make_transport()
+        # The kind is a constant, so capture it once. `initialize` advertises it
+        # and core/ping reports it, and neither should have to touch a transport
+        # that may be unpaired, unreachable or missing its SDK.
+        self._transport = self._link.kind
         self._device = device or DeviceCommands()
         self._conn: Client | None = None
         self._sessions: dict[str, dict[str, Any]] = {}
@@ -86,9 +98,9 @@ class MuseAgent(Agent):
                 load_session=True,
                 prompt_capabilities=PromptCapabilities(
                     embedded_context=False, image=False),
-                field_meta=capability_meta(self._link.kind),
+                field_meta=capability_meta(self._transport),
             ),
-            agent_info=Implementation(name="muse-core", version="0.1.0"),
+            agent_info=Implementation(name="muse-core", version=__version__),
         )
 
     async def new_session(self, cwd: str, mcp_servers: list | None = None,
@@ -249,6 +261,28 @@ class MuseAgent(Agent):
 
     async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
         return None
+
+    # -- extension handlers: core ------------------------------------------
+    async def _ext_ping(self, p: dict) -> dict:
+        """Liveness without spending a Muse turn, the Link, the SDK or the disk.
+
+        A supervisor uses this to tell "alive" from "hung". Every field comes
+        from this process: the transport *kind* was captured at construction,
+        so a ping never starts, sends or subscribes on the transport and never
+        reads pairing state. That is what makes it answer while the gadget is
+        unpaired and the SDK is absent - exactly when liveness matters.
+        """
+        return {
+            "ok": True,
+            "name": "muse-core",
+            "version": __version__,
+            "pid": os.getpid(),
+            "uptime_s": round(time.monotonic() - _STARTED_MONOTONIC, 3),
+            "started_at": _STARTED_AT.isoformat(),
+            "transport": self._transport,
+            "protocol": CORE_PROTOCOL,
+            "started": self._started,
+        }
 
     # -- extension handlers: link ----------------------------------------
     async def _ext_send(self, p: dict) -> dict:
