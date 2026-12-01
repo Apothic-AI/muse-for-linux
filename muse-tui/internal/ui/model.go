@@ -303,6 +303,8 @@ func (m Model) runSlash(text string) tea.Cmd {
 /new              new session (fresh Muse side chat)
 /health           device.health — uptime, load, memory, disk
 /status           Link transport / pairing / registration
+/info             device.info — musegadget identity and pairing state
+/doctor           device.doctor — setup checks and troubleshooting
 /history          newest events for this chat (≤ 50)
 /run <cmd>        system.run — run a shell command here
 /read <p> [off] [lim] file.read — page a file in ≤64 KiB chunks, decoded
@@ -319,6 +321,10 @@ func (m Model) runSlash(text string) tea.Cmd {
 		return m.ext("_ai.apothic/muse/device/health", nil, "health")
 	case "status":
 		return m.ext("_ai.apothic/muse/link/status", nil, "link status")
+	case "info":
+		return m.extRender(deviceInfoMethod, nil, "info", cliRender("info"))
+	case "doctor":
+		return m.extRender(deviceDoctorMethod, nil, "doctor", cliRender("doctor"))
 	case "history":
 		return m.ext("_ai.apothic/muse/link/history",
 			map[string]any{"session_id": m.sessionID}, "history")
@@ -365,6 +371,11 @@ const (
 	// maxWriteChunk is muse-core's MAX_CHUNK_BYTES: the most one file.write
 	// call may carry. A /write payload is never split across chunks.
 	maxWriteChunk = 65536
+
+	// The musegadget CLI passthroughs run locally; they need no gadget, no
+	// pairing and no Link transport, so /info and /doctor work in mock mode.
+	deviceInfoMethod   = "_ai.apothic/muse/device/info"
+	deviceDoctorMethod = "_ai.apothic/muse/device/doctor"
 )
 
 // runVoiceCmd is the /voice entry point.
@@ -723,6 +734,45 @@ func failureOf(out map[string]any) (bool, string) {
 		return true, "reply carried ok:false"
 	}
 	return true, string(compact)
+}
+
+// cliRender renders a musegadget CLI passthrough reply (device.info or
+// device.doctor): the exit status first, then the check lines, with stderr
+// marked. Raw JSON never reaches the transcript.
+func cliRender(label string) renderFunc {
+	return func(out map[string]any) (string, error) {
+		head := label + " · exit status "
+		if code, ok := number(out["exit_code"]); ok {
+			head += strconv.Itoa(code)
+		} else {
+			head += "unknown"
+		}
+
+		lines := []string{head}
+		lines = append(lines, cliLines(out["stdout"], "  ")...)
+		lines = append(lines, cliLines(out["stderr"], "  ! ")...)
+		if len(lines) == 1 {
+			lines = append(lines, "  (no output)")
+		}
+		return strings.Join(lines, "\n"), nil
+	}
+}
+
+// cliLines splits captured CLI output into numbered-free transcript lines,
+// dropping blank ones and prefixing each with marker.
+func cliLines(v any, marker string) []string {
+	text, ok := v.(string)
+	if !ok {
+		return nil
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		lines = append(lines, marker+line)
+	}
+	return lines
 }
 
 // jsonBody is the default renderer: the reply as pretty-printed JSON.
