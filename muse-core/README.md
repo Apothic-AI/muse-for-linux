@@ -191,6 +191,22 @@ written (packaging reads it via `dynamic = ["version"]`).
 At most 4 gadget commands run at once (`MAX_CONCURRENT_INVOKES = 4` in the
 SDK); muse-core enforces the same limit with a semaphore.
 
+### The five panels Link cannot fill (swarm-72k)
+
+Feed, Ideas, Goals, Library and Spaces are **Muse-app** surfaces, and the Link
+carries no read for any of them: the SDK's client paths (`/chat/subscribe`,
+`/chat/stream`, `/api/gadget/me`, `/voice/…`), its chat events
+(`agent.status`, `task.status`, `delta.*`) and the service socket's three ops
+(message, `subscribe_chat`, `muse_name`) name none of them. `LinkSession.request`
+would carry a path if Muse had one — inventing one is not an option.
+
+`_ai.apothic/muse/core/surfaces` answers that plainly, per surface: `supported`
+and, for the unreadable five, a `reason`, the `evidence` that was checked and
+what `would_close_it` (an upstream ask on the Link protocol). It carries no
+content — never an empty list dressed as an answer — and
+`tests/test_surfaces.py` asserts the SDK boundary against the clone itself, so
+the day upstream adds one of these paths that test fails and points back here.
+
 ## 🚀 Run
 
 ```sh
