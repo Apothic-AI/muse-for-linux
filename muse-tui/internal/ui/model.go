@@ -32,6 +32,10 @@ type Model struct {
 	pending  string   // assistant text still streaming in
 	working  bool
 
+	// droppedSeen is how many abandoned update chunks have already been
+	// reported in the transcript, so each loss is shown once.
+	droppedSeen uint64
+
 	viewport viewport.Model
 	input    textinput.Model
 	spinner  spinner.Model
@@ -47,8 +51,9 @@ type updateMsg struct{ u acp.Update }
 type promptDoneMsg struct{ stopReason string }
 type newSessionMsg struct{ sessionID string }
 type extResultMsg struct {
-	title string
-	body  string
+	title  string
+	body   string
+	failed bool // the reply carried ok:false; render it as a failure
 }
 
 // New builds a model around a connected ACP client.
@@ -99,9 +104,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.render()
 	case tea.KeyMsg:
 		switch msg.Type {
-		case tea.KeyCtrlC, tea.KeyEsc:
+		case tea.KeyCtrlC:
 			m.quitting = true
 			return m, tea.Quit
+		case tea.KeyEsc:
+			if escAction(m.working) == actionCancel {
+				return m, m.cancelCmd()
+			}
+			return m, nil
 		case tea.KeyCtrlN:
 			return m, m.newSessionCmd
 		case tea.KeyEnter:
@@ -144,6 +154,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pending = ""
 		}
 		m.working = false
+		if msg.stopReason == "cancelled" {
+			m.messages = append(m.messages, muted.Render("reply cancelled (stopReason: cancelled)"))
+		}
+		m.noteDropped()
 		m.render()
 		return m, nil
 	case newSessionMsg:
@@ -152,7 +166,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.render()
 		return m, nil
 	case extResultMsg:
-		m.messages = append(m.messages, toolStyle.Render(msg.title)+"  "+msg.body)
+		label := toolStyle.Render(msg.title)
+		if msg.failed {
+			label = failureStyle.Render("✗ " + msg.title)
+		}
+		m.messages = append(m.messages, label+"  "+msg.body)
 		m.render()
 		return m, nil
 	case statusMsg:
@@ -195,7 +213,7 @@ func (m Model) View() string {
 	} else if m.err != "" {
 		status = errStyle.Render("error: " + m.err)
 	} else {
-		status = muted.Render("enter to send · ctrl+n new session · ctrl+c quit")
+		status = muted.Render("enter to send · esc cancel · ctrl+n new session · ctrl+c quit")
 	}
 	body := m.viewport.View()
 	input := inputStyle.Render(m.input.View())
@@ -487,12 +505,33 @@ func extCmd(send sendFunc, method string, params map[string]any, title string, r
 		if err != nil {
 			return errMsg{err}
 		}
+		if failed, reason := failureOf(out); failed {
+			return extResultMsg{title: title, body: reason, failed: true}
+		}
 		body, err := render(out)
 		if err != nil {
 			return errMsg{err}
 		}
 		return extResultMsg{title: title, body: body}
 	}
+}
+
+// failureOf reports whether an extension reply says ok:false, and returns a
+// one-line reason for it. Anything else — including a missing ok — is not
+// treated as a failure, so replies that never carry ok keep rendering normally.
+func failureOf(out map[string]any) (bool, string) {
+	ok, present := out["ok"]
+	if !present || ok != false {
+		return false, ""
+	}
+	if reason, ok := out["error"].(string); ok && reason != "" {
+		return true, reason
+	}
+	compact, err := json.Marshal(out)
+	if err != nil {
+		return true, "reply carried ok:false"
+	}
+	return true, string(compact)
 }
 
 // jsonBody is the default renderer: the reply as pretty-printed JSON.
@@ -502,6 +541,48 @@ func jsonBody(out map[string]any) (string, error) {
 		return "", err
 	}
 	return string(pretty), nil
+}
+
+// keyAction is what a key press means for the session.
+type keyAction int
+
+const (
+	actionNone keyAction = iota
+	actionQuit
+	actionCancel
+)
+
+// escAction decides what Esc does. While a prompt is in flight it interrupts
+// that prompt (session/cancel) rather than quitting the app; idle it is a no-op,
+// so a stray Esc cannot end the chat. Ctrl+C is still quit.
+func escAction(working bool) keyAction {
+	if working {
+		return actionCancel
+	}
+	return actionNone
+}
+
+// cancelCmd asks muse-core to stop the prompt that is currently in flight.
+func (m Model) cancelCmd() tea.Cmd {
+	return func() tea.Msg {
+		if err := m.client.Cancel(m.sessionID); err != nil {
+			return errMsg{err}
+		}
+		return statusMsg{text: "interrupting — session/cancel sent for this chat"}
+	}
+}
+
+// noteDropped surfaces any update chunks the client had to abandon, so a partial
+// transcript never looks like a complete reply.
+func (m *Model) noteDropped() {
+	if m.client == nil {
+		return
+	}
+	if n := m.client.Dropped(); n > m.droppedSeen {
+		m.messages = append(m.messages, errStyle.Render(fmt.Sprintf(
+			"⚠ %d update chunk(s) were dropped — this transcript is incomplete", n-m.droppedSeen)))
+		m.droppedSeen = n
+	}
 }
 
 func shortID(id string) string {
