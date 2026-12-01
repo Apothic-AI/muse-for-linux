@@ -10,9 +10,7 @@ A Muse desktop app for Linux, cross-platform by nature. The user runs one
 app — the TUI — and everything just works. No multiple binaries to run, no
 manual install steps, no environment variables, no hand-run installer.
 
-The UX bar is the official Muse app. Tom calls its UI/UX gold. We must
-match it: clean, minimal, obvious, lively. Every state is explained, every
-wait is animated, every failure says what failed and how to fix it.
+The UX bar is the official Muse app, and the goal is a nearly 1:1 TUI replica of it. Tom calls its UI/UX gold. Bubble Tea can do this - it is a world of UI possibilities - so the TUI must reproduce the app's layout, surfaces, and behaviour as closely as a terminal allows (section 6 is the replica spec). Every state is explained, every wait is animated, every failure says what failed and how to fix it.
 
 ## 2. What exists today
 
@@ -100,7 +98,48 @@ Muse reply, and any other slow step. Rules:
   and the main TUI, not a garnish. It is part of matching the official
   Muse app UX bar.
 
-## 6. Open work (as of Dec 1, 02:17 EST)
+## 6. Replica target - nearly 1:1 of the official Muse app
+
+The TUI is a nearly 1:1 replica of the official Muse app's UI and UX,
+rebuilt in Bubble Tea for the terminal. This is the design reference; the
+current TUI (section 2) is a single-column chat and is not the target.
+Layout, left to right, top to bottom:
+
+- **Icon rail (far left, narrow):** Chats, Search, Feed, Ideas, Goals,
+  Library, Devices - icons, with a dot on Chats while the agent works
+  and a dot on Feed for unseen posts. Hamburger at the foot (Settings
+  and other panels behind it). Light, dark, and system themes; flat
+  tones one step from their neighbour, nothing decorative.
+- **Chats column:** a Search field with a menu (archived chats), **Main
+  chat** pinned at the top, then **Side chats** with a `+`. Each chat has
+  a menu: Make main chat, Pin, Rename (inline), Archive. A blank session
+  reads "New chat"; a dot marks a running chat, a mark marks one waiting
+  for the user. The column collapses to the rail alone.
+- **Conversation (middle):** the agent's face and name pinned above the
+  conversation with a one-line status that changes as it works:
+  connected / thinking... / waiting for you, plus what it is doing and
+  which step it is on. A Stop button beside it while a turn runs.
+  Messages stream in as generated. Tool calls appear as chips (open
+  one for arguments and output). Files the agent writes show as
+  artifact cards. Approval cards appear when a decision is needed;
+  question cards when the agent needs information.
+- **Composer (bottom):** stays open while the agent works; anything sent
+  is folded into the running turn. The send disc becomes a stop square
+  while a turn runs.
+- **Other surfaces:** Feed (daily briefing), Ideas, Goals, Library,
+  Spaces - reachable from the rail/tabs the way they are in the app,
+  with pinned spaces in the sidebar. These are Muse-app surfaces, not
+  ACP primitives: where the Link/ACP channel cannot supply one, the TUI
+  reproduces its layout and says plainly what it cannot do yet, rather
+  than faking the content.
+
+What "nearly" means: the replica covers layout, navigation, states,
+and interactions. It does not pretend to be the Muse app - it is the
+same experience rebuilt for a terminal, driven by muse-core over ACP
+and Link. Anything the app does that the Link channel cannot yet do is
+a named gap in this doc, not a silent omission.
+
+## 7. Open work (as of Dec 1, 02:17 EST)
 
 In priority order. The real-mode fix comes first; the wizard second.
 
@@ -135,7 +174,7 @@ In priority order. The real-mode fix comes first; the wizard second.
    Installed 50.0.2; seam now reports executor/fileops/description all
    real; suite 64 passed, 1 skipped. Bead closure is with the leader.
 
-## 7. Verification criteria
+## 8. Verification criteria
 
 - `go run .` from a clean machine state reaches a linked, working TUI
   with no manual steps beyond the wizard (token + phone Add Device).
@@ -146,7 +185,7 @@ In priority order. The real-mode fix comes first; the wizard second.
   content comparison, never by tree-sha.
 - No env vars required to run the app in production.
 
-## 8. Tom-only steps
+## 9. Tom-only steps
 
 These cannot be automated and stay with Tom:
 
@@ -158,7 +197,7 @@ These cannot be automated and stay with Tom:
 - The token lives in `/home/bitnom/Code/muse-for-linux/.env` as
   `MUSE_SDK_TOKEN` (gitignored, never committed).
 
-## 9. Non-goals
+## 10. Non-goals
 
 - No official Meta Muse desktop app exists for Linux; this is a
   community-built client, not a Meta product.
@@ -167,7 +206,7 @@ These cannot be automated and stay with Tom:
 - No invented features: the app supports what the Linux Device SDK
   supports, plus the ACP extensions already defined.
 
-## 10. Roadmap
+## 11. Roadmap
 
 - **Done:** scaffold, SDK audits, backlog `.6`–`.21`, live-Link docs,
   pairing, live Link proven.
