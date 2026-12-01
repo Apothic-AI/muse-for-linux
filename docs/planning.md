@@ -28,7 +28,7 @@ on vici), git-subrepo monorepo. Main `9dc75ea`.
   and which `exists()` now answers over as well (`.46`). A flagless core
   means **live**, never mock; mock is `--mock`/`--transport mock`.
 - **Installable** (`.42`): the wheel builds offline into a throwaway
-  venv boundless and `muse-core --version` prints the version that the
+  venv and `muse-core --version` prints the version that the
   artifact's own metadata and `manifest.json` carry.
 - **Versioned install** (`.73`): `core/<version>-<sha8>` with
   `current`/`previous`, one-motion rollback, GC that keeps `current`,
