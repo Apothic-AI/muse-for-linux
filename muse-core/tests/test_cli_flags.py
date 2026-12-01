@@ -4,8 +4,9 @@ Three rules, each enforced here rather than assumed:
 
 * every flag beats the environment variable it replaces, and the variable is
   not even read when the flag is present (no warning, no fallback);
-* with no flags and no variables the transport is **real** - a missing flag
-  must never hand a user a mock conversation - and mock is explicit;
+* with no flags and no variables the transport is **service** (the
+  musegadget socket, swarm-erj.45) - a missing flag must never hand a user a
+  mock conversation - and mock is explicit;
 * exactly one module reads a ``MUSE_*``/``MUSEGADGET_*`` variable, so the
   deprecation path cannot quietly spread.
 
@@ -43,18 +44,21 @@ def no_deprecated_variables(monkeypatch):
 
 # -- defaults ---------------------------------------------------------------
 
-def test_no_flags_and_no_variables_default_to_real():
+def test_no_flags_and_no_variables_default_to_service():
+    """Default is the service socket (swarm-erj.45), never mock."""
     cfg = config.from_argv([])
 
-    assert cfg.transport == "real"
+    assert cfg.transport == "service"
     assert cfg.state_dir is None
     assert cfg.sdk_src is None
     assert cfg.endpoint == config.DEFAULT_ENDPOINT
 
 
-def test_make_transport_defaults_to_real_and_mock_is_explicit():
-    assert make_transport().kind == "real"
+def test_make_transport_defaults_to_service_and_mock_is_explicit():
+    assert make_transport().kind == "service"
     assert make_transport("mock").kind == "mock"
+    # The direct Link stays an explicit, working fallback.
+    assert make_transport("real").kind == "real"
 
 
 # -- each flag beats its variable -------------------------------------------

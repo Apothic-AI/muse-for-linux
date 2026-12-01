@@ -38,18 +38,27 @@ reached through the Muse gadget SDK's Link channel — the technique from
 
 ## 🎭 Transports
 
-| | Mock (default) | Real (direct) | Service (additive) |
+| | Mock | Service (default) | Real (direct fallback) |
 | --- | --- | --- | --- |
-| Env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=real` | `MUSE_LINK_TRANSPORT=service` |
-| Pairing / token | None — in-memory, no Bluetooth | Paired gadget required: `musegadget pair` in the Muse phone app, with an SDK token | None — the running `musegadget` service holds the session and refreshes the token; muse-core reads no pairing or token state |
-| Use for | Development and tests — the ACP handshake and prompt loop work end to end, mock replies labelled as mock | Live Muse, owning the Link session itself | Live Muse through the service socket `/run/musegadget/musegadget.sock` (design: `docs/design/provisioning.md` §3). Gap: `exists`, voice notes and a history backlog are not on the socket yet (`swarm-erj.46`); `link/status` says so. |
+| Env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=service` | `MUSE_LINK_TRANSPORT=real` |
+| Pairing / token | None — in-memory, no Bluetooth | None — the running `musegadget` service holds the session and refreshes the token; muse-core reads no pairing or token state | Paired gadget required, and the account must be able to read the state dir: this path owns the Link session itself |
+| Use for | Development and tests — the ACP handshake and prompt loop work end to end, mock replies labelled as mock | Live Muse through the service socket `/run/musegadget/musegadget.sock` (design: `docs/design/provisioning.md` §3). Gap: `exists`, voice notes and a history backlog are not on the socket yet (`swarm-erj.46`); `link/status` says so. | Live Muse when the service is not the right answer — kept selectable and tested, not the default |
 
 muse-core never asks for, stores, or prints a token — pairing is Tom's
-step, done with the official installer/CLI. Without a `pairing.json`, the
-real transport fails fast with `LinkNotPaired` and tells you how to pair.
-The service transport never reads that file at all: the service is the only
-owner of pairing and token state, so the app's credential is a socket
-connection.
+step, done with the official installer/CLI. The service transport reads no
+pairing state at all: the service is the only owner of pairing and token state,
+so the app's credential is a socket connection. The direct fallback still
+reads the SDK's own state; without a `pairing.json` it fails fast with
+`LinkNotPaired` and tells you how to pair.
+
+### The retired pairing copy
+
+`~/.musegadget-state` — the Dec 1 probe workaround — is never read
+(`docs/design/provisioning.md` §3.2: rotation spends both tokens, so a copy
+dies at the first rotation). If one exists, `link/status` reports it with its
+exact path (`stale_state_copy`), and
+`_ai.apothic/muse/core/forget_state_copy` removes it only when called with that
+exact path and `confirm: true`. muse-core never deletes it on its own.
 
 ## 🧩 Muse features exposed
 
@@ -185,8 +194,9 @@ SDK); muse-core enforces the same limit with a semaphore.
 ## 🚀 Run
 
 ```sh
-./run.sh                     # real Link (the default), ACP over stdio
+./run.sh                     # service socket (the default), ACP over stdio
 ./run.sh --transport mock    # deterministic mock Link, no pairing
+./run.sh --transport real    # direct Link fallback (needs readable pairing state)
 ./run.sh --version           # name, version and protocol, then exit
 ```
 
@@ -200,7 +210,8 @@ is not already importable (the official ACP Python SDK, 0.8.1, cloned at
 
 ### Real mode also needs the gadget SDK
 
-Mock mode needs neither of these; real mode (the default) needs both.
+Mock mode needs neither of these; the service path needs the service running,
+and the direct fallback needs both.
 
 - **The SDK clone.** `musegadget` is imported from
   `~/Code/muse-gadget-sdk/linux/src` (override with `MUSE_GADGET_SDK_SRC`);

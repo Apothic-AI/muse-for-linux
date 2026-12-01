@@ -44,9 +44,15 @@ def _pythonpath() -> str:
     return os.pathsep.join(parts)
 
 
-def main() -> int:
+def main(home=None) -> int:
+    """Run the harness; ``home`` gives the child a clean HOME (no state copy)."""
     env = dict(os.environ)
     env.pop("MUSE_LINK_TRANSPORT", None)  # the flag below is the only selector
+    if home is not None:
+        # A home with no ~/.musegadget-state and no inherited state override:
+        # swarm-erj.45 removed the copy, so a working run must not need one.
+        env["HOME"] = str(home)
+        env.pop("MUSEGADGET_STATE_DIR", None)
     env["PYTHONPATH"] = _pythonpath()
     proc = subprocess.Popen(
         [sys.executable, "-m", "muse_core", "--transport", "mock"],

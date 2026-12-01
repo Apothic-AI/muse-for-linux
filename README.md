@@ -37,7 +37,7 @@ model is your Muse, and a native TUI client for it.
 | **One session = one Muse chat** | `session/new` mints a fresh UUID side chat; `session/load` resumes it |
 | **Your machine, via Muse** | `system.run`, `file.read` / `file.write`, `device.health` — the gadget SDK surface |
 | **Works with no pairing** | `--transport mock` runs the whole loop end to end today |
-| **Live Muse when paired** | `--transport real` — the default — after `musegadget pair` |
+| **Live Muse when paired** | `--transport service` — the default — through the running `musegadget` service |
 
 ## 📦 Layout — a git-subrepo monorepo (Yellowstone pattern)
 
@@ -97,22 +97,25 @@ in `capabilities._meta` at `initialize`. A generic ACP client ignores them.
 
 Full table with SDK sources: see [`muse-core/README.md`](muse-core/README.md).
 
-## 🎭 Mock vs real Link
+## 🎭 Mock vs live Link
 
-| | Mock | Real (default) |
-| --- | --- | --- |
-| Selected by | `--transport mock` | `--transport real`, and by default |
-| Deprecated env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=real` |
-| Pairing / token | None — in-memory, deterministic | Paired gadget required: `musegadget pair` in the Muse phone app, with an SDK token |
-| Replies | Labelled `[mock link]` | Your live Muse |
+| | Mock | Service (default) | Real (direct fallback) |
+| --- | --- | --- | --- |
+| Selected by | `--transport mock` | `--transport service`, and by default | `--transport real` |
+| Deprecated env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=service` | `MUSE_LINK_TRANSPORT=real` |
+| Pairing / token | None — in-memory, deterministic | None: the running `musegadget` service holds the Link session and the token, and muse-core reads no pairing state | Paired gadget required, and the account must be able to read `/var/lib/musegadget`: the fallback owns the Link session itself |
+| Replies | Labelled `[mock link]` | Your live Muse | Your live Muse |
+| Gap | — | `link/exists`, voice notes and a history backlog are not on the service socket yet (`swarm-erj.46`); `link/status` says so | none of those, at the cost of pairing state permissions |
 
 muse-core never asks for, stores, or prints a token: pairing is the operator's
 step, never a lane's. The runbook is [Live Link](#-live-link-operator-only) below.
+The service socket is the ordinary path (`docs/design/provisioning.md` §3);
+`real` stays selectable as the explicit direct-Link fallback.
 
 ## 🚀 Run
 
 ```sh
-# TUI, live Muse (paired gadget required). The core selects real with no flag.
+# TUI, live Muse (paired gadget, service running). The core selects service with no flag.
 cd muse-tui && go run .
 
 # TUI against the mock Link (no pairing, no gadget). Until muse-tui passes the
@@ -122,9 +125,10 @@ cd muse-tui && MUSE_LINK_TRANSPORT=mock go run .
 # Headless end-to-end check (no TTY)
 go run . --headless --prompt "hello Muse"
 
-# ACP server alone, either transport
-cd muse-core && ./run.sh                    # real, the default
+# ACP server alone
+cd muse-core && ./run.sh                    # service, the default (musegadget socket)
 cd muse-core && ./run.sh --transport mock   # mock: deterministic, no pairing
+cd muse-core && ./run.sh --transport real   # direct Link: the explicit fallback
 ```
 
 ## 🔌 Live Link (operator only)
@@ -170,7 +174,7 @@ purpose, and `muse-core/src/muse_core/link.py` never reads or prints a token.
    reference.
 8. **What the pairing produces**: the device's token pair (`access_token`, `refresh_token`,
    `token_type: "device"`) and the token-proof key K, in the gadget state dir —
-   `/var/lib/musegadget/pairing.json` (`MUSEGADGET_STATE_DIR` moves the directory); plus, when
+   `/var/lib/musegadget/pairing.json`; plus, when
    the firmware was given one, the SDK token `mgst_…` in `/var/lib/musegadget/sdk_token`,
    readable only by root. `pairing_confirmed` carries the token on the wire. muse-core reads
    **only** `pairing.json`, and only its `access_token`, to look up the VM.
@@ -187,37 +191,42 @@ purpose, and `muse-core/src/muse_core/link.py` never reads or prints a token.
     does not confirm a live Muse VM session: an active service and a reachable API alone do
     not establish that connection. A green `doctor` is not a live-Link result.
     — `linux/README.md`, "Manage it".
-11. **Let muse-core read the pairing.** muse-core loads `pairing.json` from the gadget state
-    dir as the account you run it with, so that account must be able to read it — the SDK
-    docs describe the state files as root-owned, and the exact mode on your machine is
-    **operator to confirm**. The sanctioned fix is to run muse-core as the account you paired
-    for (or point `MUSEGADGET_STATE_DIR` at that state dir) — never to copy credentials into a
-    chat, a repo or an environment variable.
-    — `muse-core/src/muse_core/link.py`; `linux/README.md`, "Manage it".
+11. **Let muse-core reach Muse through the service.** muse-core reads no pairing state: it
+    speaks to the running `musegadget` service over `/run/musegadget/musegadget.sock`
+    (`--transport service`, the default), and the service answers the socket for the
+    command account's group (`srw-rw---- root <group>`), so nothing needs to read
+    `/var/lib/musegadget`. Never copy pairing state anywhere: an old `~/.musegadget-state`
+    is dead at the first token rotation, `link/status` reports one if it exists, and
+    `_ai.apothic/muse/core/forget_state_copy` removes it with your consent.
+    — `muse-core/src/muse_core/service_link.py`, `muse-core/src/muse_core/legacy.py`;
+    `docs/design/provisioning.md` §3.
 12. **Point muse-core at the SDK clone.** It imports `musegadget` from `--sdk-src`
     (default `~/Code/muse-gadget-sdk/linux/src`); without it you get
     `LinkUnavailable: musegadget package not found at …`.
     — `muse-core/src/muse_core/link.py` (`gadget_available`).
 13. **Select the transport with a flag on muse-core.** The app passes it explicitly:
-    `--transport real|mock`. With no flag and no variable the transport is **real** — a
-    missing flag must not quietly hand you a mock conversation. The old variable still works
-    as a deprecated fallback (one warning on stderr); anything other than `real` or `mock` is
-    refused. Until muse-tui passes the flag itself (swarm-erj.35), reach mock through the TUI
-    by setting the variable in the launching shell.
+    `--transport service|mock|real`. With no flag and no variable the transport is **service**
+    — the socket, the ordinary live path — and a missing flag still never hands you a mock
+    conversation. `real` is the direct-Link fallback: it owns the Link session itself and
+    needs readable pairing state. The old variable still works as a deprecated fallback (one
+    warning on stderr); anything other than those three is refused, and it can no longer
+    point Link *state* anywhere. Until muse-tui passes the flag itself (swarm-erj.35), reach
+    mock through the TUI by setting the variable in the launching shell.
     — `muse-core/src/muse_core/config.py` (`from_argv`, `deprecated`);
     `muse-core/src/muse_core/link.py` (`make_transport`).
-14. **Confirm the pairing is live before you trust any output.** Ask for
-    `_ai.apothic/muse/link/status` and require **all** of `transport: "real"`,
-    `paired: true`, `registered: true`, `node_id` non-empty. `registered` is the Link
-    session's own registration with Muse: `RealLinkTransport.start()` waits up to 10 s for it
-    and fails with `timed out waiting for the Link session to register` otherwise. In the TUI
-    that is `/status`; over raw ACP it is assertion 5 in
+14. **Confirm the live path before you trust any output.** Ask for
+    `_ai.apothic/muse/link/status` and require `transport: "service"`, `paired: true`,
+    `registered: true`, and the `endpoint` you expect. On the service path `registered` means
+    the service answered a probe *and* is connected to Muse; `node_id` is `null` because the
+    socket does not expose the device identity (the direct fallback does). The service's own
+    sentence for a revoked pairing is "this device is no longer paired with Muse" — re-pair,
+    never re-enter a token. In the TUI that is `/status`; over raw ACP it is assertion 5 in
     [the smoke test](#-real-link-smoke-test). `muse_name` may be absent depending on the SDK
     version — **operator to confirm** on the first live run.
-    — `muse-core/src/muse_core/link.py` (`RealLinkTransport.start`, `status`);
+    — `muse-core/src/muse_core/service_link.py` (`start`, `status`);
     `muse-tui/internal/ui/model.go` (`/status`).
 15. **If it fails, go back to mock**: run the core with `--transport mock` (or set
-    `MUSE_LINK_TRANSPORT=mock`, deprecated). Unsetting the variable selects **real**, not
+    `MUSE_LINK_TRANSPORT=mock`, deprecated). Unsetting the variable selects **service**, not
     mock. Confirm with `link/status` — `transport: "mock"`,
     `paired: false`, `detail: "mock transport: no pairing, no live Muse"` — and any prompt
     answers `[mock link] …`. — `muse-core/src/muse_core/link.py`.
@@ -244,14 +253,15 @@ end-to-end result this repo has actually passed is headless in **mock** Link mod
 UUID minted, `stopReason: end_turn`, and `device.health` answering `vici` from the mock —
 and that is not a hardware result.
 
-Run it after [Live Link](#-live-link-operator-only), with the transport real and `/status`
-green. Three ways to drive it, all from this repo:
+Run it after [Live Link](#-live-link-operator-only), with the service transport (`--transport
+service`, the default — or `real` for the direct fallback) and `/status` green. Three ways to
+drive it, all from this repo:
 
 | Route | Command | You get |
 | --- | --- | --- |
 | TUI, headless | `cd muse-tui && go run . --headless --prompt "hello Muse"` | `session:`, `prompt:`, `stopReason:`, `reply:`, `device.health hostname:` (`muse-tui/main.go`) |
-| TUI, interactive | `cd muse-tui && go run .` (real is the core's default), then `/status`, `/new`, `/health`, `/run`, `/read`, `/write`, `/history` | each extension's JSON (`muse-tui/internal/ui/model.go`) |
-| Raw ACP | `cd muse-core && ./run.sh` (real by default), then NDJSON on stdin | every extension, including `link/ask` and `link/exists` |
+| TUI, interactive | `cd muse-tui && go run .` (service is the core's default), then `/status`, `/new`, `/health`, `/run`, `/read`, `/write`, `/history` | each extension's JSON (`muse-tui/internal/ui/model.go`) |
+| Raw ACP | `cd muse-core && ./run.sh` (service by default), then NDJSON on stdin | every extension, including `link/ask`, `link/status` and `link/exists` |
 
 Raw ACP is one JSON-RPC message per line. These are the shapes
 `muse-core/tests/test_acp_stdio.py` uses — that harness pins `MUSE_LINK_TRANSPORT=mock`, so it

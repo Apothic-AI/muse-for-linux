@@ -2,7 +2,8 @@
 
 The app (the TUI) passes everything explicitly, so the user sets nothing:
 
-    --transport mock|real    which Link backend talks to Muse (default real)
+    --transport mock|service|real   which Link backend talks to Muse
+                                    (default service: the musegadget socket)
     --state-dir PATH         where the mock transport keeps chats
     --sdk-src PATH           where the musegadget source tree is
     --endpoint PATH          the musegadget service socket
@@ -47,7 +48,11 @@ ENV_FLAGS = {
     ENDPOINT_ENV: "--endpoint",
 }
 
-TRANSPORTS = ("mock", "real", "service")
+#: The ordinary live path is the musegadget **service** socket
+#: (provisioning.md §3). "real" is the direct-Link fallback: kept selectable
+#: and tested, not the default; "mock" is explicit only.
+DEFAULT_TRANSPORT = "service"
+TRANSPORTS = ("mock", "service", "real")
 
 #: The musegadget service socket. Upstream's default, so the flag only matters
 #: when it is overridden.
@@ -87,8 +92,9 @@ def _path(value: str | None) -> Path | None:
 class Config:
     """Everything the process needs to know before it starts."""
 
-    #: "real" or "mock". Default real: no flag must never mean mock.
-    transport: str = "real"
+    #: One of TRANSPORTS. Default service: no flag must never mean mock, and
+    #: the service socket is the ordinary live path.
+    transport: str = DEFAULT_TRANSPORT
     #: Mock chat state. ``None`` lets the transport apply its own default.
     state_dir: Path | None = None
     #: musegadget source tree. ``None`` lets the SDK seam apply its default.
@@ -104,7 +110,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--transport", choices=TRANSPORTS, default=None,
-        help="Link backend: real (default) or mock")
+        help="Link backend: service (default, the musegadget socket), mock, "
+             "or real (the direct-Link fallback)")
     parser.add_argument(
         "--state-dir", type=Path, default=None, metavar="PATH",
         help="where the mock transport keeps chats "
@@ -131,7 +138,8 @@ def from_argv(argv: Sequence[str] | None = None) -> Config:
     """
     args = build_parser().parse_args(argv)
 
-    transport = args.transport or deprecated(TRANSPORT_ENV) or "real"
+    transport = (args.transport or deprecated(TRANSPORT_ENV)
+                 or DEFAULT_TRANSPORT)
     transport = transport.lower()
     if transport not in TRANSPORTS:
         # The flag is already constrained by argparse; this is the env path.
