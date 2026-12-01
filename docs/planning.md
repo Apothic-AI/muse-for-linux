@@ -15,13 +15,44 @@ The UX bar is the official Muse app, and the goal is a nearly 1:1 TUI replica of
 ## 2. What exists today
 
 Monorepo: `Apothic-AI/muse-for-linux` (`/home/bitnom/Code/muse-for-linux`
-on vici), git-subrepo monorepo. Main `359afb3` (plus `.env` gitignore
-commit `b8512f4`).
+on vici), git-subrepo monorepo. Main `67ad799`.
 
 | Component | Repo | Pin | Tests |
 | --- | --- | --- | --- |
-| muse-core | `Apothic-AI/muse-core` | `4836450` | 65 (was 13) |
-| muse-tui | `Apothic-AI/muse-tui` | `4eeea65` | 46 across 4 packages (was 0) |
+| muse-core | `Apothic-AI/muse-core` | `3be4197` | 163 passed, 1 skipped |
+| muse-tui | `Apothic-AI/muse-tui` | `c3b9419` | 8 packages, 254 test functions |
+
+- **Real mode works end to end** — and both live transports are proven,
+  not inferred: the direct Link (`.22`/`.24`/`.67`, section 7) and the
+  musegadget **service socket**, which is the ordinary path since `.45`
+  and which `exists()` now answers over as well (`.46`). A flagless core
+  means **live**, never mock; mock is `--mock`/`--transport mock`.
+- **Installable** (`.42`): the wheel builds offline into a throwaway
+  venv and `muse-core --version` prints the version that the
+  artifact's own metadata and `manifest.json` carry.
+- **Versioned install** (`.73`): `core/<version>-<sha8>` with
+  `current`/`previous`, one-motion rollback, GC that keeps `current`,
+  `previous` and the newest unreferenced version. Written to
+  [docs/design/managed-core-seam.md](design/managed-core-seam.md) —
+  a READER (`muse-tui`) and a WRITER (`muse-core`) sharing one handshake:
+  the core's own `--version` must exit 0 and print
+  `muse-core <version> protocol <int>`. A directory is not a core until
+  that line comes back.
+- **The app root resolves with no environment** (`.41`): one XDG
+  category, `0700`, HOME-unset safe. `env -i` is a passing acceptance
+  command, not an aspiration.
+- **The wait grammar is one source** (`.64`) and the width contract is
+  one module (`.51`): no view composes its own waiting words, and no
+  rendered line is wider than the terminal.
+- **Diagnostics survive the process** (`.72`): one append-only log per
+  core process, `0700`/`0600`, last five kept, plus a bounded in-memory
+  ring whose tail is attached to every failed ACP request — so a bare
+  `-32603` is no longer the whole report.
+- **Five Muse-app surfaces are honestly absent** (`swarm-72k`): Feed,
+  Ideas, Goals, Library, Spaces have no read on the gadget Link at all —
+  no path, no event kind, no service op. The capability map says so
+  once, per surface, with the evidence checked, and a sentinel test
+  goes red the day the SDK grows a path.
 
 - **muse-core**: Python ACP server over the Link channel (official ACP
   Python SDK 0.8.1). One ACP session = one Muse side-chat UUID.
@@ -282,3 +313,23 @@ These cannot be automated and stay with Tom:
   (sections 3–5).
 - **Then:** UX pass against the official Muse app as reference;
   whatever the SDK audits' P1s demand next.
+- **Deferred, post-v1 (bead swarm-jlu, P4):** Muse Spaces in the TUI —
+  render interactive spaces like the mobile app, using the unblock
+  technique (local HTTP server + pixel terminal browser in a split pane).
+  Gate: do not start until v1 is stable — every currently planned v1
+  feature done AND Tom has tested the app and confirmed it works.
+  Feasibility (verified Dec 1, 2026): the rendering half transfers
+  directly; the hard dependency is content — the Link has no spaces
+  read, so Meta's Spaces content cannot be fetched today (swarm-72k).
+  Phase 2 of the bead must answer content acquisition first (Link
+  spaces read, file-write delivery, or local-only spaces) and stop
+  rather than fake it if none yields real Spaces content. Added Dec 1:
+  phase 2 opens with a reverse-engineering attempt — probe for
+  undocumented spaces APIs via custom requests through the SDK
+  (LinkSession.request / stream_request take an arbitrary method and
+  path) or around it, plus the agent-side path: Muse itself can read
+  all spaces, so if it can send data to the harness it could enumerate
+  them and send their source through the harness, a tool call, or chat
+  content. Caveats:
+  pixel is its own terminal app in a separate pane, not embedded in
+  the Bubble Tea layout, and it is 282 MB of Electron.

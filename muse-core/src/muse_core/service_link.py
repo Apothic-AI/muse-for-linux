@@ -24,9 +24,14 @@ live events
 Muse's name
     ``{"op": "muse_name"}``.
 
+``exists`` is answered from the same request: the service sends ``ready``
+when Muse accepts a subscription and an ``error`` record carrying the HTTP
+status when it refuses, which is what the SDK's ``open_side_chat`` reads
+(``/chat/subscribe``: 2xx exists, 404 not) - see :meth:`ServiceLinkTransport.exists`.
+
 What the socket does **not** carry is stated rather than faked (see
-:data:`GAPS_NOTE`): ``open_side_chat`` (``exists``), voice notes, and any
-replayable history backlog. ``swarm-erj.46`` is where those get finished.
+:data:`GAPS_NOTE`): voice notes, and any replayable history backlog. Neither is
+invented here; ``swarm-erj.46`` records the upstream ask.
 
 Since ``swarm-erj.45`` this is the ordinary live path (``--transport``
 defaults to ``service``). The direct transport
@@ -78,14 +83,34 @@ STATUS_TIMEOUT_S = 2.0
 UNPAIRED = "not connected to the Muse"
 
 #: What this transport cannot do yet, said in ``status().detail`` rather than
-#: silently degrading to a False/empty answer.
-GAPS_NOTE = "socket gaps: exists, voice, history backlog (swarm-erj.46)"
+#: silently degrading to a False/empty answer. ``exists`` is answered now (a
+#: probe subscription reads the status), so it is off this list.
+GAPS_NOTE = "socket gaps: voice notes, history backlog (swarm-erj.46)"
+
+#: Voice notes: the socket's message op carries text and an image
+#: (service.py, ``_local_request``), not audio. Not a muse-core gap - the ask is
+#: on the service socket protocol.
+VOICE_GAP = ("voice notes need the direct Link and are not available on the "
+             "service socket yet: its message op carries text and an image, not "
+             "audio (swarm-erj.46)")
+
+#: History: subscribe_chat is live-only and Link keeps no backlog
+#: (provisioning.md §3.6). The list is what this process observed; the note says
+#: so, so an empty list is never mistaken for "the chat had no past".
+HISTORY_NOTE = ("the service socket is live-only: Link keeps no backlog, so this "
+                "is what this process observed (swarm-erj.46)")
+
+#: How long one existence probe waits for the service's first record.
+EXISTS_TIMEOUT_S = 5.0
 
 
 class ServiceLinkTransport(LinkTransport):
     """Link over the musegadget service socket. No pairing file, no token."""
 
     kind = "service"
+
+    #: The sentence the client shows for a capability the socket lacks.
+    history_note = HISTORY_NOTE
 
     def __init__(self, socket_path: str | os.PathLike | None = None) -> None:
         self._path = pathlib.Path(
@@ -353,21 +378,75 @@ class ServiceLinkTransport(LinkTransport):
 
     # -- the rest of the interface --------------------------------------
     async def exists(self, session_id: str) -> bool:
-        """Unknown here, and says so: ``open_side_chat`` is not on the socket.
+        """True only when Muse accepted a live subscription for this chat.
 
-        False would claim the chat does not exist; True would claim a resume
-        that cannot be replayed. Neither is true, so this refuses instead of
-        guessing (swarm-erj.46 finishes it).
+        The socket has no look-up op, and does not need one: in the SDK the
+        look-up and the subscription are the same request. ``open_side_chat``
+        POSTs /chat/subscribe and reads the status (2xx -> exists, 404 -> not);
+        ``subscribe_chat`` POSTs the same path, and the service sends
+        "ready" on 2xx or an error record carrying the SDK exception's own
+        sentence on anything else (service.py, ``_local_subscribe``). So the
+        first record of a probe subscription is the existence answer.
+
+        A chat this process cannot see answers False, never True: the only
+        True is the service saying "ready" for that exact id. Any other answer
+        is a LinkError - we do not know, and we say so rather than guess.
+
+        True means "Muse has this chat", not "this process can restore it":
+        the socket replays no backlog (see HISTORY_NOTE).
         """
-        raise LinkUnavailable(
-            "the musegadget service socket cannot say whether a chat exists yet, "
-            f"so session/load cannot resume {session_id!r} on this transport "
-            "(swarm-erj.46)")
+        reader, writer = await self._connect()
+        try:
+            request: dict = {"op": "subscribe_chat"}
+            if session_id:
+                request["session_id"] = session_id
+            writer.write(json.dumps(request).encode() + b"\n")
+            await writer.drain()
+            try:
+                line = await asyncio.wait_for(reader.readline(),
+                                             timeout=EXISTS_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                raise LinkError(
+                    f"the musegadget service did not answer the existence probe "
+                    f"for chat {session_id!r} within {EXISTS_TIMEOUT_S:g}s") from None
+            if not line:
+                raise LinkError(
+                    "the musegadget service closed the connection without "
+                    f"answering the existence probe for chat {session_id!r}")
+            try:
+                record = json.loads(line)
+            except ValueError:
+                raise LinkError(
+                    "the musegadget service answered the existence probe with "
+                    "a line that is not JSON") from None
+            if not isinstance(record, dict):
+                raise LinkError(
+                    "the musegadget service answered the existence probe with "
+                    "a record that is not an object")
+            kind = record.get("type")
+            if kind == "ready":
+                return True
+            if kind == "error":
+                error = str(record.get("error") or "")
+                if UNPAIRED in error:
+                    raise self._refused({"error": error})
+                if "HTTP 404" in error:
+                    return False
+                raise LinkError(
+                    f"the musegadget service could not look up chat "
+                    f"{session_id!r}: {error}")
+            raise LinkError(
+                "the musegadget service answered the existence probe with "
+                f"record type {kind!r}")
+        finally:
+            writer.close()
 
     async def history(self, session_id: str) -> list[dict]:
         """Live events observed on this process's subscription — no backlog.
 
         The socket is live-only, like the direct Link, so nothing is replayed.
+        HISTORY_NOTE travels with the answer so an empty list is not read as
+        "this chat had no past".
         """
         self._ensure_subscriber(session_id)
         await asyncio.sleep(0.1)
@@ -378,9 +457,9 @@ class ServiceLinkTransport(LinkTransport):
 
     async def voice(self, wav_b64: str, session_id: str | None,
                     message: str = "") -> dict:
-        raise LinkUnavailable(
-            "voice notes need the direct Link and are not available on the "
-            "service socket yet (swarm-erj.46)")
+        # A gap is an answer, not an exception: no ACP error code, no traceback
+        # in the TUI. The service socket has no audio field to send it in.
+        return {"ok": False, "unsupported": True, "sentence": VOICE_GAP}
 
     async def status(self) -> LinkStatus:
         paired = False

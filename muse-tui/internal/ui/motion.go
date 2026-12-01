@@ -255,10 +255,22 @@ func (m Motion) Frame(s Signal) int {
 
 // pulseFrames is the indeterminate marker: one dot lit, three positions. Every
 // frame is the same width, which is what keeps the status line from shifting.
+// The frames are built from the glyph table, not written beside it: the lit and
+// hollow marks are table rows, so a tier cannot draw a symbol the table does not
+// know, and the tier-parity test can map one tier's frame onto the other's exactly.
 var (
-	pulseFramesUnicode = []string{"● ○ ○", "○ ● ○", "○ ○ ●"}
-	pulseFramesASCII   = []string{"o . .", ". o .", ". . o"}
+	pulseFramesUnicode = pulseFramesFor(Glyphs{})
+	pulseFramesASCII   = pulseFramesFor(Glyphs{ascii: true})
 )
+
+func pulseFramesFor(g Glyphs) []string {
+	full, hollow := g.Text(GlyphWorking), g.Text(GlyphWorkingHollow)
+	return []string{
+		full + " " + hollow + " " + hollow,
+		hollow + " " + full + " " + hollow,
+		hollow + " " + hollow + " " + full,
+	}
+}
 
 // Pulse renders the indeterminate marker for the current frame.
 func (m Motion) Pulse(g Glyphs) string {
@@ -292,10 +304,7 @@ func (m Motion) BusyDot(g Glyphs) string {
 	if m.Frame(SignalBusyDot)%2 == 0 {
 		return g.Text(GlyphWorking)
 	}
-	if g.ASCII() {
-		return "."
-	}
-	return "○"
+	return g.Text(GlyphWorkingHollow)
 }
 
 // motionTickMsg is the engine's tick. turnTickMsg in the conversation is the
@@ -307,7 +316,9 @@ type motionTickMsg struct{}
 // pending approval needs the pulse and the clock, and nothing else animates in
 // the single-column view yet.
 func (m Model) motionFor() Motion {
-	if !m.busy() {
+	// A running turn, an open approval, or a panel with a read in flight: these
+	// are the same wait seen from different places, so they share the one engine.
+	if !m.busy() && !m.surfacesLoading() {
 		return m.motion.Stop()
 	}
 	return m.motion.With(SignalPulse, SignalClock)
