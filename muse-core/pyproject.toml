@@ -10,6 +10,10 @@ requires-python = ">=3.10"
 dependencies = [
     "agent-client-protocol>=0.8.1",
     "pydantic>=2",
+    # The real Link transport imports musegadget from a clone, and the SDK's
+    # Link client rides on websockets: real mode cannot start without it.
+    # Floor taken from the SDK's own pyproject.toml (websockets>=15).
+    "websockets>=15",
 ]
 
 [project.scripts]

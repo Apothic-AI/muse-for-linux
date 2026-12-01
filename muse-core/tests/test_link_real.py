@@ -10,12 +10,13 @@ that 404 as if it were Muse's reply.
 from __future__ import annotations
 
 import asyncio
-import sys
-import types
 
 import pytest
 
-from muse_core.link import (MAX_STREAM_RECONNECTS, LinkError,
+from stub_musegadget import install as install_stub_musegadget
+
+from muse_core.link import (AGENT_STATUS, DELTA_DONE, DELTA_START,
+                            DELTA_TEXT, MAX_STREAM_RECONNECTS, LinkError,
                             RealLinkTransport)
 
 
@@ -118,6 +119,163 @@ def real_transport(session) -> RealLinkTransport:
 def buffered(link: RealLinkTransport, session_id: str) -> list[str]:
     """Every text the reply buffer holds for a chat."""
     return [event.get("text") for event in link._buffers.get(session_id, [])]
+
+
+
+# --- the measured live shape (2026-12-01 ~03:11 EST, model Muse Spark,
+# device homelink-b6d2af): a reply is one delta.text_append per fragment,
+# sharing payload.message_id with increasing payload.seq -------------------
+
+MEASURED_FRAGMENTS = ["Got", " payload probe two loud and clear.",
+                      "Received at 03:11 EST via homelink-b6d2af. If",
+                      " you can see this reply, the round-trip works."]
+MEASURED_REPLY = "".join(MEASURED_FRAGMENTS)
+
+
+def delta(kind, *, seq, message_id="m-1", text=None, **extra):
+    """One event in the measured shape: kind, payload, seq, ts_ms."""
+    payload = {"message_id": message_id, "seq": seq}
+    if text is not None:
+        payload["text"] = text
+    payload.update(extra)
+    return {"type": "chat_event", "event": kind, "payload": payload,
+            "seq": seq, "ts_ms": 1764573000000 + seq}
+
+
+def measured_reply(*, message_id="m-1", start_seq=1):
+    """start, four text_append fragments, then done with no text."""
+    events = [delta(DELTA_START, seq=start_seq, message_id=message_id)]
+    for index, fragment in enumerate(MEASURED_FRAGMENTS, start=1):
+        events.append(delta(DELTA_TEXT, seq=start_seq + index,
+                            message_id=message_id, text=fragment))
+    events.append(delta(DELTA_DONE, seq=start_seq + len(MEASURED_FRAGMENTS) + 1,
+                        message_id=message_id))
+    return events
+
+
+def streaming(events=None):
+    """A stub session whose send publishes these events, and its transport."""
+    queue: list[dict] = list(events or [])
+
+    def answer(session, session_id):
+        for event in queue:
+            session.publish(event)
+
+    session = StubLinkSession([StreamScript(live=True)], on_send=answer)
+    return session, real_transport(session)
+
+
+async def test_a_reply_split_across_text_appends_returns_the_joined_text_once():
+    """The leader-measured shape: four fragments are one answer, not four."""
+    session, link = streaming(measured_reply())
+
+    reply = await link.ask("hello", "chat-delta", timeout_s=2)
+
+    assert reply == MEASURED_REPLY
+    assert reply not in MEASURED_FRAGMENTS  # never one fragment as the answer
+    assert session.subscribe_calls == 1
+    assert session.sent == [("hello", "chat-delta")]
+
+
+async def test_a_second_message_id_never_leaks_into_the_reply():
+    """Fragments of another message do not join this one, even interleaved."""
+    events = measured_reply(message_id="m-1")
+    # Another message streams in the middle of ours.
+    events.insert(3, delta(DELTA_START, seq=90, message_id="other"))
+    events.insert(4, delta(DELTA_TEXT, seq=91, message_id="other",
+                           text="NOT MINE"))
+    events.insert(5, delta(DELTA_DONE, seq=92, message_id="other"))
+    session, link = streaming(events)
+
+    reply = await link.ask("hello", "chat-ids", timeout_s=2)
+
+    assert reply == MEASURED_REPLY
+    assert "NOT MINE" not in reply
+
+
+async def test_message_done_without_text_completes_the_turn():
+    """Muse finished without text: the turn is over, the answer is empty."""
+    session, link = streaming([delta(DELTA_START, seq=1),
+                               delta(DELTA_DONE, seq=2)])
+
+    reply = await link.ask("hello", "chat-done", timeout_s=2)
+
+    assert reply == ""
+
+
+async def test_a_seq_gap_is_reported_rather_than_silently_joined():
+    """seq 3 never arrived anywhere, so text was dropped: say so."""
+    session, link = streaming([
+        delta(DELTA_START, seq=1),
+        delta(DELTA_TEXT, seq=2, text="Got"),
+        delta(DELTA_TEXT, seq=4, text=" world"),
+        delta(DELTA_DONE, seq=5),
+    ])
+
+    reply = await link.ask("hello", "chat-gap", timeout_s=2)
+
+    assert reply == "Got world"
+    status = await link.status()
+    assert "seq gap" in status.detail
+    assert "seq 3" in status.detail
+
+
+async def test_a_seq_used_by_a_non_reply_event_is_not_a_gap():
+    """seq is the stream\'s numbering: agent.status takes one, text did not drop."""
+    session, link = streaming([
+        delta(DELTA_START, seq=1),
+        delta(DELTA_TEXT, seq=2, text="Got"),
+        delta(AGENT_STATUS, seq=3, activity_text="Checking gadget capabilities"),
+        delta(DELTA_TEXT, seq=4, text=" world"),
+        delta(DELTA_DONE, seq=5),
+    ])
+
+    reply = await link.ask("hello", "chat-nogap", timeout_s=2)
+
+    assert reply == "Got world"
+    assert "seq gap" not in (await link.status()).detail
+
+
+async def test_agent_status_is_progress_never_the_reply():
+    """activity_text belongs on the status line, not in Muse\'s answer."""
+    events = ([delta(AGENT_STATUS, seq=1, activity_text="Answering hello")]
+              + measured_reply(start_seq=2))
+    session, link = streaming(events)
+
+    reply = await link.ask("hello", "chat-status", timeout_s=2)
+
+    assert reply == MEASURED_REPLY
+    assert "Answering hello" not in reply
+    assert "Answering hello" in (await link.status()).detail
+
+
+async def test_activity_text_alone_is_never_returned_as_the_reply():
+    """Progress with no reply is a timeout, not a fabricated answer."""
+    session, link = streaming([
+        delta(AGENT_STATUS, seq=1, activity_text="Answering hello"),
+        delta(AGENT_STATUS, seq=2, activity_text="Checking gadget capabilities"),
+    ])
+
+    with pytest.raises(LinkError) as raised:
+        await link.ask("hello", "chat-idle", timeout_s=0.4)
+
+    assert "timed out" in str(raised.value)
+    assert "Answering" not in str(raised.value)
+
+
+async def test_a_deadline_mid_reply_returns_what_arrived_marked_partial():
+    """No message_done before the deadline: the fragments are returned, and
+    status says the reply is incomplete rather than presenting it as whole."""
+    session, link = streaming([
+        delta(DELTA_START, seq=1),
+        delta(DELTA_TEXT, seq=2, text=MEASURED_FRAGMENTS[0]),
+        delta(DELTA_TEXT, seq=3, text=MEASURED_FRAGMENTS[1]),
+    ])
+
+    reply = await link.ask("hello", "chat-partial", timeout_s=0.5)
+
+    assert reply == MEASURED_FRAGMENTS[0] + MEASURED_FRAGMENTS[1]
+    assert "incomplete" in (await link.status()).detail
 
 
 async def wait_for(predicate, timeout_s: float = 2.0) -> None:
@@ -308,104 +466,6 @@ async def test_reconnects_are_bounded_and_then_the_reason_is_raised():
     assert session.subscribe_calls == MAX_STREAM_RECONNECTS + 1
 
 
-class StubIdentity:
-    """What the SDK's ``musegadget.identity.Identity`` offers.
-
-    ``load_or_create`` is deliberately *not* here: the SDK keeps it at module
-    level, which is the fix this stub proves link.py calls.
-    """
-
-    node_id = "stub-node-id"
-    ble_name = "stub-muse-core"
-
-    def for_pairing(self, pairing):
-        built["paired_with"] = pairing
-        return self
-
-
-class StubExecutor:
-    def __init__(self, account, commands):
-        built["executor_args"] = (account, commands)
-
-    def run(self, command, params, timeout_ms=None):
-        return {"ok": True, "payload": {"stdout": "stub\n", "exit_code": 0}}
-
-    def specs(self, node_id=None, display_name=None):
-        built["specs"] = (node_id, display_name)
-        return {"device.health": {"description": "stub"}}
-
-
-class StubSession:
-    def __init__(self, **kwargs):
-        built["session_kwargs"] = kwargs
-
-    async def run(self, stop):
-        built["ran"] = True
-        return None
-
-
-built: dict = {}
-
-
-def stub_musegadget(monkeypatch) -> dict:
-    """A ``musegadget`` package whose identity lives at module level."""
-    built.clear()
-
-    def load_or_create(directory=None, random_bytes=None):
-        built["loaded"] = True
-        return StubIdentity()
-
-    class Account:
-        @staticmethod
-        def current():
-            return "stub-account"
-
-    def fetch_vms_with_status(token, api):
-        built["token"] = token
-        return ([{"vm_id": "vm-1", "vm_name": "stub", "is_default": True}], 200)
-
-    package = types.ModuleType("musegadget")
-    config = types.ModuleType("musegadget.config")
-    config.commands_dir = lambda: "/tmp/stub-commands"
-    muse_api = types.ModuleType("musegadget.muse_api")
-    muse_api.api_root = lambda url: "https://stub.invalid/"
-    muse_api.fetch_vms_with_status = fetch_vms_with_status
-    server_hosts = types.ModuleType("musegadget.server_hosts")
-    server_hosts.noise_host = lambda host: "stub.noise.invalid"
-    tls = types.ModuleType("musegadget.tls")
-    tls.client_context = lambda: object()
-    identity = types.ModuleType("musegadget.identity")
-    identity.Identity = StubIdentity
-    identity.load_or_create = load_or_create
-    executor = types.ModuleType("musegadget.executor")
-    executor.Executor = StubExecutor
-    executor.Account = Account
-    commands = types.ModuleType("musegadget.commands")
-    commands.load = lambda directory: {"directory": directory}
-    link_client = types.ModuleType("musegadget.link_client")
-    link_client.LinkSession = StubSession
-
-    package.config = config
-    package.muse_api = muse_api
-    package.server_hosts = server_hosts
-    package.tls = tls
-    package.identity = identity
-    package.executor = executor
-    package.commands = commands
-    package.link_client = link_client
-    for name, module in (("musegadget", package),
-                         ("musegadget.config", config),
-                         ("musegadget.muse_api", muse_api),
-                         ("musegadget.server_hosts", server_hosts),
-                         ("musegadget.tls", tls),
-                         ("musegadget.identity", identity),
-                         ("musegadget.executor", executor),
-                         ("musegadget.commands", commands),
-                         ("musegadget.link_client", link_client)):
-        monkeypatch.setitem(sys.modules, name, module)
-    return built
-
-
 async def test_the_construction_path_calls_the_module_level_load_or_create(
         monkeypatch):
     """``Identity.load_or_create()`` does not exist in the SDK.
@@ -414,7 +474,7 @@ async def test_the_construction_path_calls_the_module_level_load_or_create(
     transport's session against a stubbed SDK and asserts the module-level
     function is what ran. A future rename in link.py fails here instead.
     """
-    stub = stub_musegadget(monkeypatch)
+    stub = install_stub_musegadget(monkeypatch)
     link = RealLinkTransport()
     link._pairing = {"access_token": "stub-token", "api_url_v2": ""}
     link._stop = asyncio.Event()
