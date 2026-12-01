@@ -245,24 +245,53 @@ against an unbounded spec installs and then cannot import.
 builds the wheel, installs it into a throwaway venv, and runs `--version` and a
 mock headless conversation from that venv with the source tree off `sys.path`.
 
-### Real mode also needs the gadget SDK
+### The gadget SDK ships inside the artifact (swarm-erj.43)
 
-Mock mode needs neither of these; the service path needs the service running,
-and the direct fallback needs both.
+Nothing has to be cloned for `device.file_read` / `device.file_write`: the
+wheel carries `musegadget/fileops.py` verbatim under `muse_core/_vendor/`,
+with the upstream **LICENSE** beside it and a **PROVENANCE.json** recording
+the upstream repo, the commit (`11995aab`), and the sha256 of every file
+copied. `tests/test_bundled_sdk.py` asserts the copy is unmodified and that it
+imports nothing but the standard library, so the bundle adds no dependency.
 
-- **The SDK clone.** `musegadget` is imported from
-  `~/Code/muse-gadget-sdk/linux/src` (override with `MUSE_GADGET_SDK_SRC`);
-  it is a clone on disk, not a package on PyPI, so it is **not** a declared
-  dependency. Install it with `pip install -e ~/Code/muse-gadget-sdk/linux`,
-  or leave its `src` on `PYTHONPATH`. Without it the real transport refuses
-  to start and names the path it looked in.
-- **The SDK's own runtime wheels.** Whatever `musegadget` imports is real
-  mode's problem too. `websockets` is declared here (`>=15`, the floor in the
-  SDK's `pyproject.toml`) because the Link client's HTTP streams ride on it —
-  it is installed by `pip install -e .`. `cryptography` (`>=3.3.2`, the SDK
-  floor) comes from the distro on devices, e.g. Debian's
-  `python3-cryptography`; install it if importing `musegadget.link_client`
-  fails.
+Cost, measured: the five bundled files are **22,311 bytes** uncompressed
+(`LICENSE` 11,326, `fileops.py` 7,413, `PROVENANCE.json` 2,304, the two
+`__init__.py` 647 + 621), and the wheel grows **12,773 bytes** once they are
+deflated (52,381 -> 65,154, same content otherwise). There is no download and
+no network step: the subset travels in the artifact or not at all.
+
+The subset is deliberately *partial*, and each missing part says so as a
+**choice** rather than as a broken install:
+
+| Seam part | Branch in a shipped install | Why, and what it means |
+| --- | --- | --- |
+| `fileops` | **real** | Bundled: stdlib-only, so it costs nothing to carry. |
+| `executor` | **stand-in** (`not bundled: ...`) | `executor.py` imports `musegadget.link_client` at module level (`executor.py:41`), and the Link client needs `cryptography` + `websockets`. Bundling it would make the SDK's crypto stack this app's dependencies. `system.run` answers from `muse_core.device` instead. |
+| `description` | **stand-in** (`not bundled: ...`) | It *is* `link_client`. Under `--transport service` the running `musegadget` service owns the Link session, so muse-core never builds a `LinkSession` and never needs `DeviceDescription`; `muse_core.identity` registers the same payload itself. |
+
+So the shipped runtime dependency set is exactly **`agent-client-protocol` +
+`pydantic`** — `muse-core` declares nothing else, and a fresh venv with only
+those two imports the core and resolves `fileops` as real. `tests/
+test_declared_dependencies.py` asserts the negative (no `musegadget`,
+`cryptography` or `websockets` in `[project].dependencies`) and asserts the
+bundle stays stdlib-only, so the two cannot drift apart.
+
+### What the app asks for at first run instead
+
+Two things, and both are the *service*'s, not this package's:
+
+1. **The musegadget service**, for anything live. Its own installer installs
+   it into `/opt/musegadget` and that is where `cryptography`, `websockets`,
+   BlueZ and root live. Mock mode needs none of it.
+2. **A developer checkout**, only for the two parts above and only via the
+   explicit flag: `--sdk-src PATH` (or the deprecated `MUSE_GADGET_SDK_SRC`,
+   which warns once on stderr). Without it those parts report `stand-in` and
+   say why; no code silently reaches for a clone in somebody's home,
+   `PYTHONPATH`, or a directory that happens to exist.
+
+The direct `--transport real` path still needs a full SDK, because it opens
+the Link itself. When it is missing, the error names what to install and the
+flag to pass instead of pointing at a repo to clone.
 
 `tests/test_declared_dependencies.py` fails when a shipped module imports
 something nobody declared, and when `websockets` is missing or below the

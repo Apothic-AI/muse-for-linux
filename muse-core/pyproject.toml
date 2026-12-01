@@ -15,10 +15,12 @@ dependencies = [
     # published wheels); 0.8.1 is the floor this project was written against.
     "agent-client-protocol>=0.8.1,<1",
     "pydantic>=2",
-    # The real Link transport imports musegadget from a clone, and the SDK's
-    # Link client rides on websockets: real mode cannot start without it.
-    # Floor taken from the SDK's own pyproject.toml (websockets>=15).
-    "websockets>=15",
+    # The gadget SDK is deliberately NOT a dependency (swarm-erj.43). What this
+    # artifact carries is musegadget/fileops.py, copied verbatim and stdlib-only
+    # (see muse_core/_vendor, with its hashes in PROVENANCE.json). The SDK's own
+    # wheels - cryptography and websockets - belong to the musegadget
+    # *service*, which the SDK's installer provisions under /opt/musegadget;
+    # declaring them here would install a crypto stack this package never imports.
 ]
 
 [project.scripts]
@@ -26,6 +28,13 @@ muse-core = "muse_core.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# A licence that must travel with the code it covers is data, not a module:
+# setuptools ships a package's .py files by default and would drop both of these
+# from the wheel, which is exactly the attribution failure bundling must avoid.
+[tool.setuptools.package-data]
+"muse_core._vendor" = ["PROVENANCE.json"]
+"muse_core._vendor.musegadget" = ["LICENSE"]
 
 [tool.setuptools.dynamic]
 version = {attr = "muse_core.version.__version__"}

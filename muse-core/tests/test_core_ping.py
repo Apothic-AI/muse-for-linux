@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 import muse_core
+from muse_core import sdk as sdk_seam
 from muse_core.agent import MuseAgent
 from muse_core.device import DeviceCommands
 from muse_core.extensions import EXTENSIONS, capability_meta, method_names
@@ -31,6 +32,19 @@ from muse_core.version import CORE_PROTOCOL, __version__
 
 PACKAGE = Path(muse_core.__file__).resolve().parent
 PROJECT = PACKAGE.parent.parent  # muse-core/
+
+#: The vendored SDK subset (swarm-erj.43) is upstream's code, not muse-core's:
+#: ``musegadget/__init__.py`` carries the SDK's own ``__version__``, recorded in
+#: ``_vendor/PROVENANCE.json``. Counting it as one of our modules would read
+#: upstream's version literal as a second copy of ours - the one-literal rule
+#: broken by a file we are not allowed to edit.
+VENDORED = PACKAGE / "_vendor"
+
+
+def own_modules() -> list[Path]:
+    """Every module muse-core itself ships: the vendored SDK subset excluded."""
+    return [path for path in sorted(PACKAGE.rglob("*.py"))
+            if VENDORED not in path.parents]
 
 PING = "ai.apothic/muse/core/ping"
 #: The other core-group extension: the retired pairing copy (swarm-erj.45).
@@ -228,7 +242,7 @@ async def test_initialize_and_ping_report_the_same_contract():
 def test_the_version_literal_is_written_in_one_place():
     """``core_version`` comes from one literal that packaging also reads."""
     literals: list[str] = []
-    for path in sorted(PACKAGE.rglob("*.py")):
+    for path in own_modules():
         for line in path.read_text(encoding="utf-8").splitlines():
             if re.search(r"^__version__\s*=", line):
                 literals.append(str(path.relative_to(PACKAGE)))
@@ -246,7 +260,24 @@ def test_no_module_restates_the_current_version():
     """A second copy of the string is how a client gets told the wrong version."""
     restated = [
         str(path.relative_to(PACKAGE))
-        for path in sorted(PACKAGE.rglob("*.py"))
+        for path in own_modules()
         if path.name != "version.py" and __version__ in path.read_text(encoding="utf-8")
     ]
     assert restated == []
+
+
+def test_the_excluded_tree_is_upstreams_and_provably_unmodified():
+    """The one-literal rule skips exactly one tree, and only because it is not ours.
+
+    A blanket exclusion would be a hole: any future module could restate the
+    version by living under ``_vendor``. So the exclusion has to be true of the
+    tree it names - upstream's own version literal, and provably unmodified
+    against the commit ``PROVENANCE.json`` records.
+    """
+    vendored = VENDORED / "musegadget" / "__init__.py"
+    assert vendored.is_file(), "the excluded tree is not the vendored SDK"
+    assert "__version__" in vendored.read_text(encoding="utf-8")
+
+    assert sdk_seam.bundle_problems() == [], sdk_seam.bundle_problems()
+    commit = sdk_seam.provenance()["commit"]
+    assert re.fullmatch(r"[0-9a-f]{40}", commit), commit

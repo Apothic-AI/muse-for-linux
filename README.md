@@ -201,10 +201,13 @@ purpose, and `muse-core/src/muse_core/link.py` never reads or prints a token.
     `_ai.apothic/muse/core/forget_state_copy` removes it with your consent.
     — `muse-core/src/muse_core/service_link.py`, `muse-core/src/muse_core/legacy.py`;
     `docs/design/provisioning.md` §3.
-12. **Point muse-core at the SDK clone.** It imports `musegadget` from `--sdk-src`
-    (default `~/Code/muse-gadget-sdk/linux/src`); without it you get
-    `LinkUnavailable: musegadget package not found at …`.
-    — `muse-core/src/muse_core/link.py` (`gadget_available`).
+12. **Only the direct transport needs an SDK checkout.** The artifact already carries
+    the `musegadget/fileops` subset (`muse-core/src/muse_core/_vendor`, swarm-erj.43), so
+    `device.file_read` / `device.file_write` work with nothing cloned. The direct
+    `--transport real` path opens the Link itself and does need the full SDK: pass
+    `--sdk-src ~/Code/muse-gadget-sdk/linux/src`. Without it you get
+    `LinkUnavailable: musegadget.link_client not found at …`, which names the flag.
+    — `muse-core/src/muse_core/link.py` (`gadget_available`), `muse-core/src/muse_core/sdk.py`.
 13. **Select the transport with a flag on muse-core.** The app passes it explicitly:
     `--transport service|mock|real`. With no flag and no variable the transport is **service**
     — the socket, the ordinary live path — and a missing flag still never hands you a mock
@@ -243,7 +246,7 @@ The signatures you will see instead, and what each means:
 | --- | --- |
 | `LinkNotPaired: not paired; run musegadget pair …` | no `access_token` in `pairing.json` — step 9 did not complete |
 | `LinkUnavailable: VM lookup failed (status N); …` | the credentials were rejected — re-pair (step 2) |
-| `LinkUnavailable: musegadget package not found at …` | step 12 |
+| `LinkUnavailable: musegadget.link_client not found at …` | step 12 — the direct transport needs a full SDK checkout; `--transport service` or mock does not |
 | `LinkUnavailable: timed out waiting for the Link session to register` | registration never came back — network, API reachability, or blocked egress |
 | a prompt returning `stopReason: end_turn` whose message says "not paired" | **a failure, not a pass**: `prompt()` streams `LinkNotPaired` as an agent message and still answers `end_turn` (`muse-core/src/muse_core/agent.py`) |
 

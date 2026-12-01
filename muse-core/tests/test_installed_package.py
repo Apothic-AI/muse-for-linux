@@ -10,6 +10,9 @@ What it holds:
   that is the version written in ``src/muse_core/version.py``;
 * ``importlib.metadata.version("muse-core")`` in the throwaway venv agrees;
 * ``muse_core.__file__`` resolves inside the venv, never inside the repo;
+* the wheel carries the bundled SDK subset with its licence and provenance
+  record, and carries no dependency for the crypto stack the subset
+  deliberately omits (swarm-erj.43);
 * a headless mock conversation works end to end against the installed script:
   ``initialize`` (with the wire contract), ``core/ping``, ``session/new`` and
   ``session/prompt``, with a mock-labelled reply and ``stopReason: end_turn``.
@@ -28,6 +31,7 @@ import subprocess
 import sys
 import time
 import uuid
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -98,6 +102,25 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     # acp/helpers.py, so the wheel must refuse to resolve into it.
     assert any(dep.startswith("agent-client-protocol") and "<1" in dep
                for dep in manifest["dependencies"]), manifest["dependencies"]
+    # 2b. What the wheel carries is the point of this bead: the bundled SDK
+    #     subset, with the licence and the record that make shipping it lawful
+    #     and checkable. A wheel missing any of these redistributes Apache-2.0
+    #     code with no licence text and no way to tell which commit it is
+    #     (swarm-erj.43).
+    with zipfile.ZipFile(wheel) as archive:
+        carried = set(archive.namelist())
+    for name in ("muse_core/_vendor/musegadget/fileops.py",
+                 "muse_core/_vendor/musegadget/LICENSE",
+                 "muse_core/_vendor/PROVENANCE.json"):
+        assert name in carried, (name, sorted(carried))
+
+    # 2c. The declared set is the shipped set. The SDK - and the crypto stack
+    #     its Link client needs - come from the musegadget service or from a
+    #     developer checkout, so a wheel that declared them would ask every
+    #     user to install something muse-core never imports.
+    declared = {re.match(r"[A-Za-z0-9._-]+", dependency).group(0).lower()
+                for dependency in manifest["dependencies"]}
+    assert declared == {"agent-client-protocol", "pydantic"}, manifest["dependencies"]
 
     # 3. A throwaway venv, and the wheel installed into it with real deps.
     venv = tmp_path / "venv"
@@ -124,6 +147,33 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     assert installed["version"] == manifest["version"]
     assert str(venv) in installed["file"]
     assert str(PACKAGE / "src") not in installed["file"]
+
+    # 4b. The installed copy resolves the SDK subset it carries, and imports no
+    #     crypto stack to do it. Measured in site-packages, not in src/, so the
+    #     bundle is what answers and not the developer clone beside it.
+    seam = _run([str(python), "-c",
+                 "import json, sys, muse_core.sdk as s;"
+                 "print(json.dumps({"
+                 " 'fileops': s.ACTIVE.fileops.branch,"
+                 " 'fileops_file': s.ACTIVE.fileops.impl.__file__,"
+                 " 'problems': s.bundle_problems(),"
+                 " 'crypto': sorted("
+                 "   name.split('.')[0] for name in sys.modules"
+                 "   if name.split('.')[0] in ('cryptography', 'websockets')),"
+                 " 'link_client': 'musegadget.link_client' in sys.modules}))"],
+                cwd=str(tmp_path), env=env)
+    resolved = json.loads(seam.stdout.strip().splitlines()[-1])
+    assert resolved["fileops"] == "real", resolved
+    assert str(venv) in resolved["fileops_file"], resolved
+    assert resolved["problems"] == [], resolved
+    assert resolved["crypto"] == [], resolved
+    assert resolved["link_client"] is False, resolved
+
+    # 4c. And nothing installed a crypto stack for it to import.
+    site_packages = next(venv.glob("lib/python*/site-packages"))
+    installed_names = {path.name.lower() for path in site_packages.iterdir()}
+    assert not any(n.startswith("websockets") for n in installed_names), installed_names
+    assert not any(n.startswith("cryptography") for n in installed_names), installed_names
 
     # 5. --version prints the artifact's version, not a hardcoded one.
     printed = _run([str(core), "--version"], cwd=str(tmp_path), env=env)

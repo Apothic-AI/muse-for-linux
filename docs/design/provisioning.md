@@ -40,7 +40,7 @@ every claim about current behaviour. Anything I could not settle from the code i
 | its import path | `PYTHONPATH=src` (plus `~/Code/acp-python/src` in the fallback) | `run.sh:12`, `:15-21`, `:25` |
 | its declared deps | `agent-client-protocol>=0.8.1`, `pydantic>=2` | `muse-core/pyproject.toml:11-14` |
 | deps it *actually* needs | `cryptography`, `websockets` are used by the SDK seam's transitive imports but are **not declared** — installed by hand | `musegadget/linux/pyproject.toml` (`cryptography>=3.3.2`, `websockets>=15`); `muse-core/pyproject.toml:11-14`; `planning.md` §6 item 3 |
-| the SDK | a clone at `~/Code/muse-gadget-sdk/linux/src`, added to `sys.path` at import time | `muse-core/src/muse_core/sdk.py:65-67`, `:105-113` |
+| the SDK | a clone at `~/Code/muse-gadget-sdk/linux/src`, added to `sys.path` at import time | `muse-core/src/muse_core/sdk.py:118-135` (`source_path`, `_add_source_to_path`) - **before swarm-erj.43**; that bead moves the default source to the bundled subset and leaves the checkout to `--sdk-src` |
 | the SDK service | installed by root into `/opt/musegadget`, unit `/etc/systemd/system/musegadget.service` | `muse-gadget-sdk/linux/install.sh` (`PREFIX`, `VENV`, `UNIT` at the top of the file) |
 | pairing + identity | `/var/lib/musegadget/{pairing,identity}.json`, root-only, and the SDK can be redirected with `MUSEGADGET_STATE_DIR` | `musegadget/config.py:25-30`, `:56`; measured `drwx------ root root /var/lib/musegadget` |
 | the stale copy | `~/.musegadget-state/` (identity 32 B, pairing 1067 B, copied 2026-12-01 02:02) | measured; this is the `MUSEGADGET_STATE_DIR` probe workaround `planning.md` §3 forbids |
@@ -64,10 +64,12 @@ $XDG_DATA_HOME/muse-for-linux/            default ~/.local/share/muse-for-linux 
 │   ├── 0.1.0-9f2a1c33/                   immutable artifact (see §1.3)
 │   │   ├── bin/muse-core                 launcher, absolute interpreter path
 │   │   ├── venv/                         interpreter + agent-client-protocol + pydantic
-│   │   ├── sdk/musegadget/               bundled subset: __init__, executor, fileops
-│   │   ├── LICENSE.muse-gadget-sdk       Apache-2.0 text, verbatim
-│   │   ├── PROVENANCE.json               upstream repo + commit + files copied
-│   │   └── manifest.json                 version, artifact_sha256, core_protocol, sdk_commit
+│   │   ├── lib/.../muse_core/_vendor/    the SDK subset, verbatim from the pinned commit (swarm-erj.43)
+│   │   │   ├── musegadget/__init__.py    the SDK's own version literal
+│   │   │   ├── musegadget/fileops.py     file.read / file.write - stdlib only
+│   │   │   ├── musegadget/LICENSE        Apache-2.0 text, verbatim
+│   │   │   └── PROVENANCE.json           upstream repo + commit + sha256 per file
+│   │   └── manifest.json                 version, artifact_sha256, core_protocol, source_commit
 │   ├── current -> 0.1.0-9f2a1c33
 │   └── previous -> 0.0.9-1b7e44d0
 $XDG_STATE_HOME/muse-for-linux/           default ~/.local/state/muse-for-linux   0700
@@ -143,30 +145,83 @@ with the reason and a diff.
 
 ### 2.2 What is actually bundled — a subset, not the SDK
 
-muse-core imports exactly three things from `musegadget`
-(`muse-core/src/muse_core/sdk.py:4-14`, resolved in `load()` at `:180-199`):
+muse-core imports three things from `musegadget` (resolved in `load()`,
+`muse-core/src/muse_core/sdk.py:415-448`):
 
-| Seam part | Module | Third-party imports (verified by grep on the pinned clone) |
+| Seam part | Module | What it imports, measured on the pinned clone |
 |---|---|---|
-| `executor` | `musegadget/executor.py` | **none — stdlib only** (`json, logging, os, pwd, select, shutil, signal, socket, subprocess, sys, time`) |
-| `fileops` | `musegadget/fileops.py` | **none — stdlib only** (`base64, contextlib, errno, hashlib, json, os, stat, sys`) |
-| `description` | `musegadget/link_client.py` | `musegadget.noise` (`link_client.py:52`) → **cryptography + websockets** |
+| `fileops` | `musegadget/fileops.py` | **stdlib only** (`base64, contextlib, errno, hashlib, json, os, stat, sys`) — bundle it |
+| `executor` | `musegadget/executor.py` | stdlib for its own names, but `executor.py:41` imports `musegadget.link_client` at module level → `musegadget.noise` → **cryptography + websockets** — do not bundle |
+| `description` | `musegadget/link_client.py` | `musegadget.noise` (`link_client.py:52`) → **cryptography + websockets** — do not bundle |
+
+> **Correction, swarm-erj.43.** The first draft of this section — and the bead's own
+> description — said `executor.py` imports stdlib only. That is true of the names it writes
+> and false of its *closure*: `executor.py:41` imports `link_client`, so bundling the executor
+> would drag the Noise client, `cryptography` and `websockets` into a shipped install — exactly
+> what bundling a subset exists to avoid. The grep behind the bead's claim read `executor.py`'s
+> own import lines and stopped there. So the artifact bundles **`fileops` only**; `executor` and
+> `description` are labelled stand-ins, and a full checkout passed as `--sdk-src` still upgrades
+> both to `real`. `tests/test_bundled_sdk.py` asserts the bundled subset is stdlib-only, so the
+> claim can only ever be true of what actually ships.
+
+#### Acceptance criterion 2 of swarm-erj.43 is NOT met by this artifact
+
+The bead asks that a clean venv with only `agent-client-protocol` and `pydantic`
+resolve **both** `executor` and `fileops` as `real`. This artifact resolves
+`fileops` as `real` and reports `executor` as a labelled stand-in. That is a
+deliberate divergence, recorded here rather than papered over:
+
+The closure of `executor.py` is measured, not guessed. `commands.py`,
+`device_guide.py`, `reaper.py` and `config.py` are all stdlib-only, so bundling
+them costs nothing. **One** import in the closure is third-party:
+`executor.py:41`, `from musegadget.link_client import (...)`, which reaches
+`musegadget.noise` and therefore `cryptography` + `websockets`. `executor.py`
+uses five names from it (`DEFAULT_MODEL_ID`, `DEFAULT_MODEL_NAME`,
+`DeviceDescription`, `MAX_CONTROL_MESSAGE_BYTES`, `REGISTER_ID_BYTES`,
+`encode_message`) and every one of them is inside `Executor.specs`, the
+registration-envelope budget check.
+
+So AC2 is reachable, by moving that single import from module scope into
+`Executor.specs`. That is a **modification of an upstream file** - Apache-2.0
+section 4(b) - and it would need an entry in `PROVENANCE.json`'s
+`modifications` with the reason and the diff. `Executor.run`, which is all
+`muse_core.device` calls (`system.run`, `file.read`, `file.write`,
+`device.health`), never touches those names, so the patch is behaviour-
+preserving for every path this app takes.
+
+It was not done here, for a reason that is not effort: the seam's `real` branch
+means *the upstream package imported verbatim*, and `Sdk.verify` enforces that
+claim (`sdk.py`, `Part.verify`). Shipping a patched `executor.py` and reporting
+it `real` without the seam knowing about patches would weaken the strongest
+honesty rule in this repo exactly once - and once is how it stops being a rule.
+Closing AC2 properly therefore needs two things together: the lazy import, and
+a third branch in the seam (`real-patched`, or `real` plus a `patches` field
+that `verify()` checks) so the report can say what actually shipped. That is a
+small bead of its own, not a rider on this one, and it is the leader's call.
+
+Until then: `fileops` is `real` from bundled, byte-identical upstream code with
+no modifications recorded; `executor` and `description` are `stand-in` with the
+reason naming this exact import. Nothing claims a branch it did not take.
 
 So:
 
-- **Bundle** `musegadget/__init__.py` (version only), `executor.py`, `fileops.py`,
-  `LICENSE`, and `PROVENANCE.json` naming the upstream commit
+- **Bundle** `musegadget/__init__.py` (version only), `fileops.py`, `LICENSE`, and
+  `PROVENANCE.json` naming the upstream commit
   (`11995aabfb415dd3818a0ab62234b8e0b6da4c46`, 2026-11-30, measured in the clone).
-- **Do not bundle** `link_client.py` and everything that reaches it — that is where
-  `cryptography` and `websockets` come from, and those two are the entire reason a
-  fresh install needs wheels at all (`planning.md` §6 item 3).
+  Measured cost: **22,311 bytes** uncompressed; the 0.1.0 wheel grows **12,773**
+  deflated bytes (52,381 → 65,154) and nothing is downloaded at first run.
+- **Do not bundle** `executor.py`, `link_client.py`, or anything that reaches them
+  (the closure above). That is where `cryptography` and `websockets` come from, and
+  those two are the entire reason a fresh install needs wheels at all
+  (`planning.md` §6 item 3). The executor's device commands are served by
+  `muse_core/device.py` in-process instead, over the bundled `fileops`.
 - **Retire the `description` part under the service transport**
   (`§3`): when the service registers the device, muse-core never builds a
   `LinkSession` and never needs `DeviceDescription`. The seam keeps three part names
   so its contract does not change; `description` reports `stand-in` with the reason
   "provided by the musegadget service", which is *true* rather than a degradation
-  (`sdk.py:180-199` records exactly that kind of branch, and `Part.verify` at
-  `:129-152` makes a false claim fail a test).
+  (`muse_core/sdk.py:204-222` records exactly that kind of reason, and
+  `Part.verify` at `sdk.py:319-340` makes a false claim fail a test).
 
 Net dependency set for a shipped core: **`agent-client-protocol` + `pydantic` + the
 standard library**. That is a `pip install` into a venv that fits in a few megabytes,
@@ -363,7 +418,7 @@ not trusted", with the installer's own line quoted).
 | offline, core installed, service install pending | network probe fails at `P3` | "The app works, but live Muse needs the SDK — that download needs internet." | `[continue in mock]` **labelled as mock** or `[retry]` |
 | corrupt cache | `artifact_sha256` mismatch, or a `.part` file older than the manifest | §4.3 row 4 | delete that one cache entry, re-fetch |
 | half-extracted artifact | `core/current` dangling, or `manifest.json` unreadable | §4.3 row 5 | flip to `previous`, re-extract; if `previous` is also bad, re-install |
-| stale SDK | `PROVENANCE.json`'s commit ≠ the artifact manifest's `sdk_commit`, or the seam reports `stand-in` for `executor`/`fileops` (`sdk.py:180-199`) | "The bundled Muse SDK is out of date." | reinstall the artifact (P2) |
+| stale SDK | `PROVENANCE.json`'s commit != `11995aab...` (the commit the artifact was built from), or the seam reports `stand-in` for `fileops` (`sdk.py:204-222`) - never for `executor`/`description`, which are stand-ins by design | "The bundled Muse SDK is out of date." | reinstall the artifact (P2) |
 | stale pairing copy | `~/.musegadget-state/` exists | "An old copy of pairing data is on this machine and is no longer used." | `[delete it]` — a one-click cleanup, offered once, never silently deleted (it contains credentials; deleting someone's file without asking is not a repair) |
 | service down, paired before | socket `ECONNREFUSED` but `/var/lib/musegadget` readable-existence check says a pairing exists | "The Muse service isn't running." | `[start it]` (systemctl via polkit), then reconnect |
 
