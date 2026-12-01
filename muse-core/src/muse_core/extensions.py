@@ -17,10 +17,21 @@ below is keyed WITHOUT the leading underscore.
 
 from __future__ import annotations
 
+from .version import CORE_PROTOCOL, __version__
+
 EXTENSION_PREFIX = "ai.apothic/muse"
 
 # method (without leading "_") -> (group, description, required params)
 EXTENSIONS: dict[str, dict] = {
+    # Lifecycle. Answers from this process alone: no Link, no SDK, no disk.
+    "ai.apothic/muse/core/ping": {
+        "group": "core",
+        "description": "Liveness: pid, uptime, transport, protocol and version. "
+                       "Reads nothing outside this process, so it answers "
+                       "while the gadget is unpaired or the SDK is absent.",
+        "params": [],
+        "optional": [],
+    },
     # Link chat primitives (device -> Muse)
     "ai.apothic/muse/link/send": {
         "group": "link",
@@ -145,11 +156,21 @@ def method_names() -> list[str]:
 
 
 def capability_meta(transport: str) -> dict:
-    """The ``_meta`` payload advertised in AgentCapabilities at initialize."""
+    """The ``_meta`` payload advertised in AgentCapabilities at initialize.
+
+    ``protocol`` is the only compatibility gate: an integer that changes only
+    when the extension surface changes incompatibly. ``core_version`` is
+    diagnostic - a client may show it, and must not refuse to talk over a
+    difference in it. See :mod:`muse_core.version`.
+    """
     return {
         "ai.apothic/muse": {
             "transport": transport,
+            "protocol": CORE_PROTOCOL,
+            "core_version": __version__,
             "extensions": method_names(),
+            "core": sorted(m for m, v in EXTENSIONS.items()
+                           if v["group"] == "core"),
             "link": sorted(m for m, v in EXTENSIONS.items()
                            if v["group"] == "link"),
             "device": sorted(m for m, v in EXTENSIONS.items()
