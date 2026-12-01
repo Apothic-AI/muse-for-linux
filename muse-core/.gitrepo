@@ -6,7 +6,7 @@
 [subrepo]
 	remote = https://github.com/Apothic-AI/muse-core
 	branch = main
-	commit = 91dbb044cfcad4cbcfbae41153cdbac0dbe2b52f
-	parent = eb3de6a08b41fd63c873b5b0296e3a799289db83
+	commit = 483645071c52124fcaaa304beb0003ded7375d6f
+	parent = a7631721b63fc9a0665ab9358d427605a10a4f9d
 	method = merge
 	cmdver = 0.4.9
