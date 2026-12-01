@@ -25,7 +25,12 @@ with a reason; neither may quietly diverge.
 ```
 
 - `<version>` is `muse_core.version.__version__` — the single literal (`swarm-erj.37`).
-- `<sha8>` is the first 8 hex characters of the commit the artifact was built from.
+- `<sha8>` is the first 8 hex characters of the manifest's `source_commit` — the code, not
+  the build. A rebuilt wheel is not byte-reproducible, so `artifact_sha256` identifies one
+  build; naming a directory after it would give one commit several directories. When the
+  build ran outside a git tree (no `source_commit`) the fallback is the first 8 of
+  `artifact_sha256`. `source_commit` carries a `-dirty` suffix when the tree was modified,
+  because that artifact is not that commit.
 - The name is exactly `<version>-<sha8>`. No other spelling, no `latest`, no timestamp.
 - Versions are written **complete, then flipped**: stage into a temp directory inside
   `core/`, verify it, rename into place, then repoint `current`. An interrupted install
@@ -37,8 +42,12 @@ with a reason; neither may quietly diverge.
 the only metadata either side trusts. Keys the reader may use:
 
 ```
-version, artifact, artifact_sha256, core_protocol, requires_python, requires_dist, builder
+version, artifact, artifact_sha256, source_commit, core_protocol, requires_python,
+dependencies, builder
 ```
+
+(`dependencies` is the builder's key for the wheel's `Requires-Dist` lines; this document
+said `requires_dist` until `swarm-erj.73` checked the builder and was right.)
 
 The reader reads `current/manifest.json`; it does not enumerate version directories in order
 to guess which one is current, and it does not re-derive metadata it can read.
@@ -62,9 +71,13 @@ disagrees with its own `manifest.json` is not a candidate; it is a reported faul
 is spawned and never writes spawn arguments. Invariants:
 
 - write-then-flip, never in place;
-- `rollback` is one motion that repoints `current` at `previous`;
+- `rollback` is one motion that repoints `current` at `previous`; afterwards both links
+  name the rolled-back-to version, so the replaced version is referenced by neither — which
+  is why the retention rule below exists rather than a second rollback direction;
 - GC never removes the directory `current` or `previous` points at, even when it is the
-  oldest;
+  oldest, **and it also retains the newest unreferenced version**. Without that last clause
+  a rollback is the exact moment the artifact it rolled back from disappears, and the
+  operator loses the ability to compare or return by hand;
 - a version that fails the handshake never becomes `current`;
 - how many versions are retained is the writer's decision, stated in its own UI.
 
