@@ -8,6 +8,7 @@ mock mode does not have, so they stay empty rather than being invented.
 
 import pytest
 
+import stand_in_sdk
 from muse_core import identity
 from muse_core.agent import MuseAgent
 from muse_core.device import DeviceCommands
@@ -31,6 +32,25 @@ def test_description_carries_identity_and_a_guide():
 
     # A guide is attached and advertised as an ordinary command.
     assert described.guide
+    assert params["commands_v2"][identity.GUIDE_COMMAND]["description"]
+
+
+def test_description_follows_the_seams_description_branch(seam):
+    """When the seam resolved a DeviceDescription, describe() uses that class.
+
+    The stand-in records its own construction, so this says which branch ran
+    without each test inspecting types.
+    """
+    stand_in_sdk.Description.reset()
+    seam(description=True)
+    described = identity.describe(version="0.1.0", commands={})
+
+    assert stand_in_sdk.Description.constructed, "the SDK branch did not run"
+    params = described.register_params()
+    # The same link.register payload the real DeviceDescription builds.
+    assert params["device_family"] == "gadget"
+    assert params["model_id"] == identity.MODEL_ID
+    assert params["metadata"]["model_name"] == identity.MODEL_NAME
     assert params["commands_v2"][identity.GUIDE_COMMAND]["description"]
 
 
