@@ -65,12 +65,12 @@ type Model struct {
 	chats     chats.Index
 	saveIndex func(chats.Index) error
 	theme     ThemeName
-	// tokens and glyphs are this model's tier, resolved once at startup from
-	// --tier or the environment. Nothing in a draw path reads a process
-	// global: the same model renders the same information at every tier.
-	tokens Tokens
-	glyphs Glyphs
-	// styles is the transcript's convenience set, derived from tokens.
+	// palette is the resolved theme's colours; tokens() combines it with the
+	// motion engine's tier, so one model renders the same information at every
+	// tier and no draw path reads a process global.
+	palette Palette
+	// styles is the transcript's convenience set, derived from the palette and
+	// that tier.
 	styles    uiStyles
 	layout    Layout
 	collapsed bool
@@ -232,17 +232,17 @@ func New(client *acp.Client, start Start) Model {
 		// environment read: an explicit --tier must reach the animation too.
 		motion: NewMotion(tier, ReducedMotionFromEnv()),
 		chats:  start.Chats, saveIndex: start.SaveChats,
-		theme: theme, tokens: NewTokens(tier, p), glyphs: GlyphsFor(tier), layout: lay,
+		theme: theme, palette: p, layout: lay,
 		panel: "chats", chatStates: map[string]chatState{},
 		expanded: map[string]bool{}, artifactSeen: map[string]bool{},
 		permissionTimeout: defaultPermissionTimeout, now: time.Now,
 	}
-	m.styles = stylesForTokens(m.tokens)
+	m.styles = stylesForTokens(m.tokens())
 	if client != nil {
 		m.answerRequest = client.RespondPermission
 		m.cancelTurn = func() error { return client.Cancel(start.SessionID) }
 	}
-	m.messages = startLines(start, m.tokens, m.glyphs)
+	m.messages = startLines(start, m.tokens(), m.glyphsFor())
 	m.surfaces = NewSurfaces(lay.Conversation, 20, m.surfaceFacts(), m.sender())
 	if client != nil {
 		// The core's diagnostics live in the ACP client's bounded ring; the
@@ -358,6 +358,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.resize()
 	case tea.KeyMsg:
+		// Ctrl+C quits from every state, before anything else can claim the key.
+		// An approval card, a menu and a surface all hold the keyboard while they
+		// are open; none of them may hold it against quitting, and the wait-line
+		// test asserts exactly that for every wait a person can be in.
+		if msg.Type == tea.KeyCtrlC {
+			m.quitting = true
+			return m, tea.Quit
+		}
 		// The surfaces own the rail keys and Esc while one is open. They are
 		// tried before the shell so a surface can close itself without the
 		// composer or a menu swallowing the key.
@@ -404,7 +412,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.input.SetValue("")
 				m.input.Placeholder = inputHint
 				if text != "" {
-					m.messages = append(m.messages, m.dim(m.glyphs.Text(GlyphMenu)+" "+text))
+					m.messages = append(m.messages, m.dim(m.glyphsFor().Text(GlyphMenu)+" "+text))
 				}
 				m.render()
 				return m, confirmWriteCmd(m.sender(), *plan, text)
@@ -504,7 +512,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.step = ""
 		m.stepIndex, m.stepTotal = 0, 0
 		if msg.stopReason == "cancelled" {
-			m.messages = append(m.messages, m.dim(m.glyphs.Text(GlyphStop)+" stopped - stopReason: cancelled"))
+			m.messages = append(m.messages, m.dim(m.glyphsFor().Text(GlyphStop)+" stopped - stopReason: cancelled"))
 		}
 		m.noteDropped()
 		m.input.Placeholder = inputHint
@@ -544,7 +552,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			entry.Main = true
 		}
 		if err := m.chats.Record(entry); err != nil {
-			m.messages = append(m.messages, m.styles.warn.Render(m.glyphs.Text(GlyphAttention)+" the new chat could not be added to the chat list: "+err.Error()))
+			m.messages = append(m.messages, m.styles.warn.Render(m.glyphsFor().Text(GlyphAttention)+" the new chat could not be added to the chat list: "+err.Error()))
 		} else {
 			m.persistChats()
 		}
@@ -553,7 +561,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err := m.save(msg.sessionID); err != nil {
 				m.messages = append(m.messages, m.styles.warn.Render(fmt.Sprintf(
 					"%s session %s%s was minted but its id could not be recorded (%v) - the next launch will start fresh",
-					m.glyphs.Text(GlyphAttention), shortID(msg.sessionID), m.ell(), err)))
+					m.glyphsFor().Text(GlyphAttention), shortID(msg.sessionID), m.ell(), err)))
 			} else {
 				m.messages = append(m.messages, m.dim("this session is recorded - relaunching resumes this chat"))
 			}
@@ -564,9 +572,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		label := m.styles.tool.Render(msg.title)
 		switch {
 		case msg.failed:
-			label = m.styles.failure.Render(m.glyphs.Text(GlyphFailed) + " " + msg.title)
+			label = m.styles.failure.Render(m.glyphsFor().Text(GlyphFailed) + " " + msg.title)
 		case msg.warn:
-			label = m.styles.warn.Render(m.glyphs.Text(GlyphAttention) + " " + msg.title)
+			label = m.styles.warn.Render(m.glyphsFor().Text(GlyphAttention) + " " + msg.title)
 		}
 		m.messages = append(m.messages, label+"  "+msg.body)
 		m.render()
@@ -575,7 +583,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		plan := msg.plan
 		m.pendingWrite = &plan
 		m.input.Placeholder = "type yes to overwrite - anything else cancels"
-		m.messages = append(m.messages, m.styles.warn.Render(m.glyphs.Text(GlyphAttention)+" file.write needs confirmation")+"  "+overwriteQuestion(plan))
+		m.messages = append(m.messages, m.styles.warn.Render(m.glyphsFor().Text(GlyphAttention)+" file.write needs confirmation")+"  "+overwriteQuestion(plan))
 		m.render()
 		return m, nil
 	case devicesMsg:
@@ -1262,7 +1270,7 @@ func (m *Model) noteDropped() {
 	}
 	if n := m.client.Dropped(); n > m.droppedSeen {
 		m.messages = append(m.messages, m.styles.err.Render(fmt.Sprintf(
-			"%s %d update chunk(s) were dropped - this transcript is incomplete", m.glyphs.Text(GlyphAttention), n-m.droppedSeen)))
+			"%s %d update chunk(s) were dropped - this transcript is incomplete", m.glyphsFor().Text(GlyphAttention), n-m.droppedSeen)))
 		m.droppedSeen = n
 	}
 }

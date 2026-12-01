@@ -40,7 +40,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from . import sdk as sdk_seam
-from .config import TRANSPORT_ENV, deprecated
+from .config import DEFAULT_TRANSPORT, TRANSPORT_ENV, deprecated
 from .mockstore import MockChatStore
 
 MAX_HISTORY_EVENTS = 50  # SDK: history returns at most the newest 50 events
@@ -1088,15 +1088,16 @@ def make_transport(
 
     ``kind`` is the ``--transport`` flag. When it is ``None`` the deprecated
     ``MUSE_LINK_TRANSPORT`` is consulted (with one stderr warning), and failing
-    that the answer is **real**: a missing flag must not quietly hand a user a
-    mock conversation. Mock is selected explicitly.
+    that the answer is **service**, the ordinary live path - a missing flag must
+    not quietly hand a user a mock conversation. ``real`` is the direct-Link
+    fallback, still selectable and tested; mock is selected explicitly.
 
     ``state_dir`` is the ``--state-dir`` flag (mock chats) and ``endpoint`` is
     the ``--endpoint`` flag (the musegadget service socket); neither is read
     from the environment here.
     """
     if kind is None:
-        kind = deprecated(TRANSPORT_ENV) or "real"
+        kind = deprecated(TRANSPORT_ENV) or DEFAULT_TRANSPORT
     kind = kind.lower()
     if kind == "real":
         return RealLinkTransport(endpoint=endpoint)

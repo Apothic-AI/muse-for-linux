@@ -315,7 +315,7 @@ func (m *Model) handleSurfaceKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 func (m Model) surfaceBlock(w, h int) string {
 	body := m.surfaces.View()
 	if strings.TrimSpace(ansi.Strip(body)) == "" {
-		body = m.glyphs.Text(GlyphAttention) + " this surface rendered nothing - that is a bug, not an empty panel"
+		body = m.glyphsFor().Text(GlyphAttention) + " this surface rendered nothing - that is a bug, not an empty panel"
 	}
 	return styledBlock(strings.Split(body, "\n"), w, h, m.paneStyle(), m.ell())
 }
@@ -323,7 +323,7 @@ func (m Model) surfaceBlock(w, h int) string {
 // topBar is the one global line above the panes: who the client is talking to
 // and which theme it is drawing with.
 func (m Model) topBar(w int) string {
-	parts := []string{m.glyphs.Text(GlyphMuse) + " muse", "quality: " + m.tierName()}
+	parts := []string{m.glyphsFor().Text(GlyphMuse) + " muse", "quality: " + m.tierName()}
 	if m.sessionID != "" {
 		parts = append(parts, "session "+shortID(m.sessionID)+m.ell())
 	}
@@ -338,13 +338,13 @@ func (m Model) topBar(w int) string {
 
 // tierName is the capability the frame is drawn for, so a person can see why a
 // terminal looks the way it does.
-func (m Model) tierName() string { return m.tokens.Tier().String() }
+func (m Model) tierName() string { return m.tokens().Tier().String() }
 
 // dividerChar is the structural rule between panes. It is not a state glyph, so
 // it is not in the glyph table; mono gets ASCII, which keeps the same one-cell
 // shape and no non-ASCII byte.
 func (m Model) dividerChar() string {
-	if m.glyphs.ASCII() {
+	if m.glyphsFor().ASCII() {
 		return "|"
 	}
 	return "│"
@@ -384,37 +384,37 @@ func (m Model) railItems() []railItem {
 // surface styles: the shell's panes, resolved from the model's own tokens. No
 // draw site names a colour or a surface step.
 func (m Model) railStyle() lipgloss.Style {
-	return m.tokens.SurfaceStyle(RoleInk, SurfaceRail)
+	return m.tokens().SurfaceStyle(RoleInk, SurfaceRail)
 }
 func (m Model) railActiveStyle() lipgloss.Style {
-	return m.tokens.EmphasisSurfaceStyle(RoleInk, SurfaceRailActive)
+	return m.tokens().EmphasisSurfaceStyle(RoleInk, SurfaceRailActive)
 }
 func (m Model) columnStyle() lipgloss.Style {
-	return m.tokens.SurfaceStyle(RoleInk, SurfaceColumn)
+	return m.tokens().SurfaceStyle(RoleInk, SurfaceColumn)
 }
 func (m Model) columnTitleStyle() lipgloss.Style {
-	return m.tokens.EmphasisSurfaceStyle(RoleInkDim, SurfaceColumn)
+	return m.tokens().EmphasisSurfaceStyle(RoleInkDim, SurfaceColumn)
 }
 func (m Model) columnMutedStyle() lipgloss.Style {
-	return m.tokens.SurfaceStyle(RoleInkDim, SurfaceColumn)
+	return m.tokens().SurfaceStyle(RoleInkDim, SurfaceColumn)
 }
 func (m Model) columnRuleStyle() lipgloss.Style {
-	return m.tokens.SurfaceStyle(RoleInkFaint, SurfaceColumn)
+	return m.tokens().SurfaceStyle(RoleInkFaint, SurfaceColumn)
 }
 func (m Model) columnActiveStyle() lipgloss.Style {
-	return m.tokens.EmphasisSurfaceStyle(RoleInk, SurfaceColumnActive)
+	return m.tokens().EmphasisSurfaceStyle(RoleInk, SurfaceColumnActive)
 }
 func (m Model) menuCursorStyle() lipgloss.Style {
-	return m.tokens.EmphasisSurfaceStyle(RoleAccent, SurfaceColumnActive)
+	return m.tokens().EmphasisSurfaceStyle(RoleAccent, SurfaceColumnActive)
 }
 func (m Model) paneStyle() lipgloss.Style {
-	return m.tokens.SurfaceStyle(RoleInk, SurfacePane)
+	return m.tokens().SurfaceStyle(RoleInk, SurfacePane)
 }
 func (m Model) paneMutedStyle() lipgloss.Style {
-	return m.tokens.SurfaceStyle(RoleInkDim, SurfacePane)
+	return m.tokens().SurfaceStyle(RoleInkDim, SurfacePane)
 }
 func (m Model) dividerStyle() lipgloss.Style {
-	return m.tokens.SurfaceStyle(RoleInkFaint, SurfacePane)
+	return m.tokens().SurfaceStyle(RoleInkFaint, SurfacePane)
 }
 
 // railBlock draws the icon rail: one marker column, the label, and a status
@@ -433,7 +433,7 @@ func (m Model) railBlock(w, h int) string {
 		}
 		dot := " "
 		if it.dot {
-			dot = m.glyphs.Text(GlyphWorking)
+			dot = m.glyphsFor().Text(GlyphWorking)
 		}
 		text := marker + padRight(fitWidth(it.label, labelW, m.ell()), labelW, m.ell()) + dot
 		ls = append(ls, line{text: text, style: st})
@@ -442,7 +442,7 @@ func (m Model) railBlock(w, h int) string {
 	var legend []string
 	for _, it := range items {
 		if it.dot {
-			legend = append(legend, m.glyphs.Text(GlyphWorking)+" "+it.dotWord)
+			legend = append(legend, m.glyphsFor().Text(GlyphWorking)+" "+it.dotWord)
 		}
 	}
 	if len(legend) > 0 {
@@ -455,7 +455,7 @@ func (m Model) railBlock(w, h int) string {
 	// The hamburger sits at the foot of the rail, opening Settings and the
 	// other panels. Its label is a word, not only the glyph, and it carries the
 	// active marker when one of the panels behind it is open.
-	menu := m.glyphs.Text(GlyphMenu) + " Menu"
+	menu := m.glyphsFor().Text(GlyphMenu) + " Menu"
 	menuLine := line{text: menu}
 	if m.panel == string(SurfaceSettings) || m.panel == string(SurfaceSpaces) {
 		active := m.railActiveStyle()
@@ -620,9 +620,9 @@ func (m Model) chatRow(e chats.Entry, w int) line {
 	dot, word := " ", "     "
 	switch state {
 	case chatRunning:
-		dot, word = m.glyphs.Text(GlyphWorking), "  run"
+		dot, word = m.glyphsFor().Text(GlyphWorking), "  run"
 	case chatWaiting:
-		dot, word = m.glyphs.Text(GlyphBlocked), " wait"
+		dot, word = m.glyphsFor().Text(GlyphBlocked), " wait"
 	}
 	head := marker + " " + dot + " "
 	const wordW = 5
@@ -664,7 +664,7 @@ func (m Model) chatMenuLines(w int) []line {
 // ruleChar is the horizontal rule. Like the divider it is structure, not a
 // state glyph: mono gets ASCII and keeps the same one-cell line.
 func (m Model) ruleChar() string {
-	if m.glyphs.ASCII() {
+	if m.glyphsFor().ASCII() {
 		return "-"
 	}
 	return "─"
@@ -990,9 +990,9 @@ func (m *Model) cycleTheme() {
 
 func (m *Model) setTheme(t ThemeName) {
 	m.theme = t
-	m.tokens = NewTokens(m.tokens.Tier(), resolveTheme(string(t), ""))
-	m.styles = stylesForTokens(m.tokens)
-	m.say("theme: " + m.tokens.Palette().Name)
+	m.palette = resolveTheme(string(t), "")
+	m.styles = stylesForTokens(m.tokens())
+	m.say("theme: " + m.palette.Name)
 }
 
 // persistChats saves the index and reports a failure in the transcript, so a

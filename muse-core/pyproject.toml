@@ -9,7 +9,11 @@ dynamic = ["version"]
 description = "ACP server for Muse over the gadget SDK Link channel"
 requires-python = ">=3.10"
 dependencies = [
-    "agent-client-protocol>=0.8.1",
+    # <1: 1.0.0 removed acp/helpers.py, which is where text_block,
+    # update_agent_message, update_agent_thought and update_user_message live.
+    # 0.12.1 is the last release that still has them (checked against the
+    # published wheels); 0.8.1 is the floor this project was written against.
+    "agent-client-protocol>=0.8.1,<1",
     "pydantic>=2",
     # The real Link transport imports musegadget from a clone, and the SDK's
     # Link client rides on websockets: real mode cannot start without it.

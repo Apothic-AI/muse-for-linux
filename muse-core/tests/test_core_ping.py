@@ -25,6 +25,7 @@ import muse_core
 from muse_core.agent import MuseAgent
 from muse_core.device import DeviceCommands
 from muse_core.extensions import EXTENSIONS, capability_meta, method_names
+from muse_core.legacy import FORGET_EXTENSION
 from muse_core.link import LinkNotPaired
 from muse_core.version import CORE_PROTOCOL, __version__
 
@@ -32,6 +33,8 @@ PACKAGE = Path(muse_core.__file__).resolve().parent
 PROJECT = PACKAGE.parent.parent  # muse-core/
 
 PING = "ai.apothic/muse/core/ping"
+#: The other core-group extension: the retired pairing copy (swarm-erj.45).
+FORGET = FORGET_EXTENSION
 
 #: The exact answer shape. Pinned so a field cannot disappear silently.
 PING_KEYS = {
@@ -191,8 +194,10 @@ def test_capability_meta_carries_protocol_and_version():
     assert meta["core_version"] == __version__
     assert re.fullmatch(r"\d+\.\d+\.\d+", meta["core_version"])
     assert meta["transport"] == "mock"
-    assert meta["core"] == [PING]
+    # The core group is exactly these two; order is not part of the contract.
+    assert set(meta["core"]) == {PING, FORGET}
     assert f"_{PING}" in meta["extensions"]
+    assert f"_{FORGET}" in meta["extensions"]
 
 
 def test_ping_is_registered_in_the_extension_table():

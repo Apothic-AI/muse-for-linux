@@ -31,13 +31,18 @@ func fixture(t *testing.T, sessionID string, entries []chats.Entry) Model {
 		SessionID: sessionID, Transport: "mock",
 		Chats: chats.Index{Entries: entries},
 	})
-	// Pin the tier: the process default depends on the terminal the tests happen
-	// to run in, and these frames must not change with it. Mono is tested on its
-	// own, by name.
-	m.tokens = NewTokens(Tier256, Dark)
-	m.glyphs = GlyphsFor(Tier256)
-	m.styles = stylesForTokens(m.tokens)
 	return m
+}
+
+// fixture256 is fixture with the colour tier pinned at launch, the way an
+// explicit --tier 256 would: the process default under `go test` is mono (its
+// stdout is not a terminal), and a golden frame must not depend on that.
+func fixture256(t *testing.T, sessionID string, entries []chats.Entry) Model {
+	t.Helper()
+	return New(nil, Start{
+		SessionID: sessionID, Transport: "mock", Tier: "256",
+		Chats: chats.Index{Entries: entries},
+	})
 }
 
 func sized(t *testing.T, m Model, w, h int) Model {
@@ -105,7 +110,7 @@ func TestNoPaneIsEverZeroHeightOrWidth(t *testing.T) {
 			if h >= 2 {
 				lay := ComputeLayout(w)
 				// Every pane that the layout says exists must have a body row.
-				if !strings.Contains(out, "│") && lay.Rail > 0 {
+				if !strings.Contains(out, "│") && !strings.Contains(out, "|") && lay.Rail > 0 {
 					t.Fatalf("width %d height %d: no pane divider in the frame", w, h)
 				}
 			}
@@ -150,7 +155,7 @@ func TestLongChatTitleIsEllipsisTruncated(t *testing.T) {
 	})
 	m = sized(t, m, 80, 16)
 	block := plain(m.chatsBlock(ChatsWidth, 16))
-	if !strings.Contains(block, "…") {
+	if !strings.Contains(block, m.ell()) {
 		t.Fatalf("a title longer than the column was not ellipsised:\n%s", block)
 	}
 	for i, ln := range strings.Split(block, "\n") {
@@ -167,13 +172,13 @@ func TestRailDotHasATextForm(t *testing.T) {
 	m = sized(t, m, 120, 20)
 	m.working = true
 	rail := plain(m.railBlock(RailWidth, 18))
-	if !strings.Contains(rail, "Chats") || !strings.Contains(rail, "●") {
+	if !strings.Contains(rail, "Chats") || !strings.Contains(rail, m.glyphsFor().Text(GlyphWorking)) {
 		t.Fatalf("rail does not mark the working Chats entry:\n%s", rail)
 	}
-	if !strings.Contains(rail, "● running") {
+	if !strings.Contains(rail, m.glyphsFor().Text(GlyphWorking)+" running") {
 		t.Fatalf("rail dot has no text form:\n%s", rail)
 	}
-	if !strings.Contains(rail, "› Menu") {
+	if !strings.Contains(rail, m.glyphsFor().Text(GlyphMenu)+" Menu") {
 		t.Fatalf("rail has no hamburger at the foot:\n%s", rail)
 	}
 	// Every rail line is exactly the rail width.
@@ -304,7 +309,7 @@ func TestMenuOwnsItsKeys(t *testing.T) {
 	if m.menu.kind != menuNone {
 		t.Fatal("esc did not close the menu")
 	}
-	if len(m.messages) != len(startLines(Start{SessionID: "chat-1", Transport: "mock"}, m.tokens, m.glyphs)) {
+	if len(m.messages) != len(startLines(Start{SessionID: "chat-1", Transport: "mock"}, m.tokens(), m.glyphsFor())) {
 		t.Fatalf("a menu key leaked into the transcript: %v", m.messages)
 	}
 }
@@ -377,11 +382,11 @@ func goldenEntries() []chats.Entry {
 // The wide layout: rail, chats column and conversation side by side, with the
 // main chat pinned above the side chats.
 const goldenWide = `✦ muse · quality: 256 · session chat-mai… · link: mock · paired: no · theme: da…
->Chats   │Search chats…                 │✦ muse  Fix the build
- Search  │  menu: archived (1)          │— ready · connected
+>Chats   │Search chats…                 │Muse  Fix the build
+ Search  │  menu: archived (1)          │— ready · enter to send · ◇ mock link
  Feed    │──────────────────────────────│
  Ideas   │ MAIN CHAT                    │Connected to muse-core over ACP. Sessio
- Goals   │>   Fix the build             │n chat-mai... - a fresh Muse side chat.
+ Goals   │>   Fix the build             │n chat-mai… - a fresh Muse side chat.
  Library │──────────────────────────────│Type a message, or /help for Muse comma
  Devices │ SIDE CHATS              + new│nds.
          │    Read the plan             │
@@ -392,7 +397,7 @@ const goldenWide = `✦ muse · quality: 256 · session chat-mai… · link: moc
 › Menu   │                              │enter send · esc cancel · ctrl+n new ·…`
 
 func TestGoldenWideLayout(t *testing.T) {
-	m := sized(t, fixture(t, "chat-main-1", goldenEntries()), 80, 14)
+	m := sized(t, fixture256(t, "chat-main-1", goldenEntries()), 80, 14)
 	if got := trimmed(m.View()); got != goldenWide {
 		t.Fatalf("wide layout does not match its golden:\n--- got ---\n%s\n--- want ---\n%s", got, goldenWide)
 	}
@@ -401,10 +406,10 @@ func TestGoldenWideLayout(t *testing.T) {
 // The collapsed layout below the full threshold: the chats column is gone, the
 // rail stays, and the conversation takes the rest.
 const goldenCollapsed = `✦ muse · quality: 256 · session chat-ma…
->Chats   │✦ muse  Fix the build
- Search  │— ready · connected
+>Chats   │Muse  Fix the build
+ Search  │— ready · ◇ mock link
  Feed    │
- Ideas   │sh Muse side chat.
+ Ideas   │ Muse side chat.
  Goals   │Type a message, or /help for M
  Library │use commands.
  Devices │
@@ -414,7 +419,7 @@ const goldenCollapsed = `✦ muse · quality: 256 · session chat-ma…
 › Menu   │enter send · esc cancel · ctr…`
 
 func TestGoldenCollapsedLayout(t *testing.T) {
-	m := sized(t, fixture(t, "chat-main-1", goldenEntries()), 40, 12)
+	m := sized(t, fixture256(t, "chat-main-1", goldenEntries()), 40, 12)
 	if got := trimmed(m.View()); got != goldenCollapsed {
 		t.Fatalf("collapsed layout does not match its golden:\n--- got ---\n%s\n--- want ---\n%s", got, goldenCollapsed)
 	}
@@ -436,7 +441,7 @@ const goldenEmpty = `Search chats…
 `
 
 func TestGoldenEmptyChatList(t *testing.T) {
-	m := sized(t, fixture(t, "chat-main-1", nil), 80, 14)
+	m := sized(t, fixture256(t, "chat-main-1", nil), 80, 14)
 	if got := trimmed(m.chatsBlock(ChatsWidth, 12)); got != goldenEmpty {
 		t.Fatalf("empty chats column does not match its golden:\n--- got ---\n%s\n--- want ---\n%s", got, goldenEmpty)
 	}
@@ -458,7 +463,7 @@ const goldenStates = `Search chats…
 `
 
 func TestGoldenRunningAndWaitingMarks(t *testing.T) {
-	m := sized(t, fixture(t, "chat-side-2", goldenEntries()), 80, 14)
+	m := sized(t, fixture256(t, "chat-side-2", goldenEntries()), 80, 14)
 	m.working = true
 	// The renderer must draw both state words in one list. Only the active
 	// chat's state is live in this build; the map is what a later bead feeding
@@ -488,7 +493,7 @@ const goldenChatMenu = `Search chats…
     Read the plan`
 
 func TestGoldenChatMenu(t *testing.T) {
-	m := sized(t, fixture(t, "chat-main-1", goldenEntries()), 80, 14)
+	m := sized(t, fixture256(t, "chat-main-1", goldenEntries()), 80, 14)
 	m.handleShellKey(teaKey{keyCtrlO})
 	if got := trimmed(m.chatsBlock(ChatsWidth, 16)); got != goldenChatMenu {
 		t.Fatalf("chat menu does not match its golden:\n--- got ---\n%s\n--- want ---\n%s", got, goldenChatMenu)

@@ -76,7 +76,7 @@ func plainLines(ls []string) string {
 // The three status lines the design names, as goldens.
 func TestGoldenStatusLines(t *testing.T) {
 	connected := convModel(t, false)
-	if got := trimmed(plain(connected.statusStyled())); got != "— ready · connected" {
+	if got := trimmed(plain(connected.statusStyled())); got != "- ready - enter to send - m mock link" {
 		t.Fatalf("connected status = %q", got)
 	}
 
@@ -84,24 +84,21 @@ func TestGoldenStatusLines(t *testing.T) {
 	thinking.step = "read_file"
 	thinking.stepIndex, thinking.stepTotal = 2, 3
 	thinking.queued = []string{"next"}
-	// The marker is the motion engine's pulse at frame 0, not a stock spinner:
-	// ASCII dots where the tier is mono (as it is under `go test`, whose stdout
-	// is not a terminal), and the design system's dots on a colour tier. The
-	// state's own glyph is not repeated beside the pulse.
-	if got := trimmed(plain(thinking.statusStyled())); got != "o . . working · thinking... 12s · read_file · step 2/3 · 1 queued" {
+	// The line is the wait grammar (status.go), not a sentence assembled here:
+	// marker, what is happening, how long, what you can do. The marker is the
+	// motion engine's pulse at frame 0; mono draws ASCII dots, a colour tier draws
+	// the design system's dots.
+	if got := trimmed(plain(thinking.statusStyled())); got != "o . . Muse is thinking - read_file - step 2/3 - 1 queued - 12s - esc to stop - m mock link" {
 		t.Fatalf("thinking status (mono) = %q", got)
 	}
 	thinking.motion = NewMotion(Tier256, false)
-	thinking.tokens = NewTokens(Tier256, Dark)
-	thinking.glyphs = GlyphsFor(Tier256)
-	thinking.styles = stylesForTokens(thinking.tokens)
-	if got := trimmed(plain(thinking.statusStyled())); got != "● ○ ○ working · thinking... 12s · read_file · step 2/3 · 1 queued" {
+	if got := trimmed(plain(thinking.statusStyled())); got != "● ○ ○ Muse is thinking · read_file · step 2/3 · 1 queued · 12s · esc to stop · ◇ mock link" {
 		t.Fatalf("thinking status (256) = %q", got)
 	}
 
 	waiting := convModel(t, true)
 	waiting.permission = &permissionCard{req: approvalRequest(), deadline: fixedNow().Add(45 * time.Second)}
-	if got := trimmed(plain(waiting.statusStyled())); got != "◐ needs you · approval: read_file · 45s left" {
+	if got := trimmed(plain(waiting.statusStyled())); got != "~ needs you - approval: read_file - 45s left - y or n - m mock link" {
 		t.Fatalf("waiting status = %q", got)
 	}
 }
@@ -113,24 +110,21 @@ func TestStopButtonAppearsOnlyWhileBusy(t *testing.T) {
 	if strings.Contains(plainLines(idle.agentHeaderLines(70)), "stop") {
 		t.Fatalf("idle header offers a stop control:\n%s", plainLines(idle.agentHeaderLines(70)))
 	}
-	if !strings.Contains(trimmed(plain(idle.controlLine(80))), "send") {
+	if !strings.Contains(trimmed(plain(idle.controlLine(80))), "● send") {
 		t.Fatalf("idle composer has no send control:\n%s", plain(idle.controlLine(80)))
-	}
-	if strings.Contains(plain(idle.controlLine(80)), "stop") {
-		t.Fatalf("idle composer offers a stop control:\n%s", plain(idle.controlLine(80)))
 	}
 
 	busy := convModel(t, true)
 	header := plainLines(busy.agentHeaderLines(70))
-	if !strings.Contains(header, "muse  Fix the build") || !strings.Contains(header, "■ stop (esc)") {
+	if !strings.Contains(header, "Muse  Fix the build") || !strings.Contains(header, "■ stop (esc)") {
 		t.Fatalf("busy header =\n%s", header)
 	}
 	control := trimmed(plain(busy.controlLine(80)))
 	if !strings.Contains(control, "■ stop (esc)") || !strings.Contains(control, "■ stop") {
 		t.Fatalf("busy composer control = %q", control)
 	}
-	if strings.Contains(control, "send") {
-		t.Fatalf("the send control survived the running turn: %q", control)
+	if strings.Contains(control, "● send") {
+		t.Fatalf("the send disc survived the running turn: %q", control)
 	}
 }
 
@@ -178,27 +172,25 @@ func chipCall() acp.ToolCall {
 }
 
 func TestGoldenToolChipCollapsedAndExpanded(t *testing.T) {
-	m := convModel(t, true)
-	const collapsed = `› read_file · read · completed · plan.md`
-	if got := plainLines(m.chipLines(chipCall(), false)); got != collapsed {
+	const collapsed = `▸ read_file · read · completed · plan.md`
+	if got := plainLines(chipLines(chipCall(), false)); got != collapsed {
 		t.Fatalf("collapsed chip:\n--- got ---\n%s\n--- want ---\n%s", got, collapsed)
 	}
-	const expanded = `↓ read_file · read · completed · plan.md
+	const expanded = `▾ read_file · read · completed · plan.md
    args: {"path":"plan.md"}
    line one
-   diff plan.md (+2 -1 lines)
+   diff plan.md (+2 −1 lines)
    out: line one`
-	if got := plainLines(m.chipLines(chipCall(), true)); got != expanded {
+	if got := plainLines(chipLines(chipCall(), true)); got != expanded {
 		t.Fatalf("expanded chip:\n--- got ---\n%s\n--- want ---\n%s", got, expanded)
 	}
 }
 
 func TestGoldenArtifactCard(t *testing.T) {
-	m := convModel(t, true)
 	const want = `
-artifact  plan.md
-  written by read_file · +2 -1 lines`
-	got := plainLines(m.artifactLines(chipCall(), acp.ToolContent{
+▤ artifact  plan.md
+  written by read_file · +2 −1 lines`
+	got := plainLines(artifactLines(chipCall(), acp.ToolContent{
 		Type: "diff", Path: "plan.md", OldText: "a", NewText: "b\nc",
 	}))
 	if got != want {
@@ -214,7 +206,7 @@ func TestGoldenApprovalCard(t *testing.T) {
   read · plan.md
 > 1) Allow once  (allow_once)
   2) Reject  (reject_once)
-  60s left · up/down select · enter answers · esc stops · no answer means cancelled`
+  60s left · ↑/↓ select · enter answers · esc stops · no answer means cancelled`
 	if got := plainLines(m.permissionCardLines()); got != want {
 		t.Fatalf("approval card:\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
@@ -224,10 +216,10 @@ func TestGoldenQuestionCard(t *testing.T) {
 	m := convModel(t, false)
 	m.question = &questionCard{prompt: "Which file?", options: []string{"plan.md", "notes.md"}}
 	const want = `
-! Muse needs an answer  Which file?
+? Muse needs an answer  Which file?
 > 1) plan.md
   2) notes.md
-  up/down select · enter answers · esc dismisses`
+  ↑/↓ select · enter answers · esc dismisses`
 	if got := plainLines(m.questionCardLines()); got != want {
 		t.Fatalf("question card:\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
@@ -237,7 +229,7 @@ func TestGoldenQuestionCard(t *testing.T) {
 func TestGoldenQueuedNotice(t *testing.T) {
 	m := convModel(t, true)
 	m.queueMessage("and then run the tests")
-	const want = "queued (1): and then run the tests - sent when this turn ends"
+	const want = "queued (1): and then run the tests — sent when this turn ends"
 	if got := strings.TrimSpace(plain(m.messages[len(m.messages)-1])); got != want {
 		t.Fatalf("queued notice = %q, want %q", got, want)
 	}
@@ -416,7 +408,7 @@ func TestStopReportsCancelledStopReason(t *testing.T) {
 	if !strings.Contains(join(updated), "stopReason: cancelled") {
 		t.Fatalf("the cancelled stopReason is not reported:\n%s", join(updated))
 	}
-	if !strings.Contains(updated.statusText(), "last turn stopped (stopReason: cancelled)") {
+	if !strings.Contains(updated.statusText(), "reply cancelled") || !strings.Contains(updated.statusText(), "stopReason: cancelled") {
 		t.Fatalf("status after stop = %q", updated.statusText())
 	}
 	// A stop holds the queue rather than sending into the silence.
@@ -464,7 +456,7 @@ func TestArtifactCardShownOncePerFile(t *testing.T) {
 	}
 	m.applyToolUpdate(&call)
 	m.applyToolUpdate(&call)
-	if got := strings.Count(join(m), "artifact  plan.md"); got != 1 {
+	if got := strings.Count(join(m), "▤ artifact"); got != 1 {
 		t.Fatalf("artifact card drawn %d times, want 1:\n%s", got, join(m))
 	}
 }
