@@ -2,11 +2,14 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -241,7 +244,7 @@ func (m Model) runSlash(text string) tea.Cmd {
 /status           Link transport / pairing / registration
 /history          newest events for this chat (≤ 50)
 /run <cmd>        system.run — run a shell command here
-/read <path>      file.read — first 64 KiB chunk
+/read <p> [off] [lim] file.read — page a file in ≤64 KiB chunks, decoded
 /write <p> <txt>  file.write — one final chunk
 /voice <p.wav> [m] voice note: post a WAV (≤ 2 MiB) with an optional message
 /quit             exit`}
@@ -267,11 +270,7 @@ func (m Model) runSlash(text string) tea.Cmd {
 		return m.ext("_ai.apothic/muse/device/system_run",
 			map[string]any{"command": strings.Join(args, " ")}, "system.run")
 	case "read":
-		if len(args) == 0 {
-			return func() tea.Msg { return errMsg{fmt.Errorf("usage: /read <path>")} }
-		}
-		return m.ext("_ai.apothic/muse/device/file_read",
-			map[string]any{"path": args[0]}, "file.read")
+		return m.runReadCmd(args)
 	case "write":
 		if len(args) < 2 {
 			return func() tea.Msg { return errMsg{fmt.Errorf("usage: /write <path> <text>")} }
@@ -358,6 +357,102 @@ func voiceBody(out map[string]any, size int) string {
 	return line + " → " + reply
 }
 
+const fileReadMethod = "_ai.apothic/muse/device/file_read"
+
+// runReadCmd is the /read entry point.
+func (m Model) runReadCmd(args []string) tea.Cmd {
+	params, err := readParams(args)
+	if err != nil {
+		return func() tea.Msg { return errMsg{err} }
+	}
+	return m.extRender(fileReadMethod, params, "file.read", readRender)
+}
+
+// readParams builds device/file.read params from "/read <path> [offset] [limit]".
+// muse-core caps each chunk at 64 KiB and answers offset/next_offset/eof so the
+// next chunk can be requested by offset.
+func readParams(args []string) (map[string]any, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("usage: /read <path> [offset] [limit]")
+	}
+	params := map[string]any{"path": args[0]}
+	if len(args) > 1 {
+		offset, err := strconv.Atoi(args[1])
+		if err != nil || offset < 0 {
+			return nil, fmt.Errorf("read: offset must be a non-negative byte count, got %q", args[1])
+		}
+		params["offset"] = offset
+	}
+	if len(args) > 2 {
+		limit, err := strconv.Atoi(args[2])
+		if err != nil || limit <= 0 {
+			return nil, fmt.Errorf("read: limit must be a positive byte count, got %q", args[2])
+		}
+		params["limit"] = limit
+	}
+	return params, nil
+}
+
+// readRender renders a device/file.read reply as a one-line metadata header and
+// the decoded chunk — text when the bytes are UTF-8, otherwise a binary notice
+// with the paging hint.
+func readRender(out map[string]any) (string, error) {
+	header := make([]string, 0, 7)
+	if path, ok := out["path"].(string); ok && path != "" {
+		header = append(header, path)
+	}
+	if size, ok := number(out["size"]); ok {
+		header = append(header, "size "+humanBytes(size))
+	}
+	if offset, ok := number(out["offset"]); ok {
+		header = append(header, fmt.Sprintf("offset %d", offset))
+	}
+	if next, ok := number(out["next_offset"]); ok {
+		header = append(header, fmt.Sprintf("next %d", next))
+	}
+	if eof, ok := out["eof"].(bool); ok {
+		header = append(header, fmt.Sprintf("eof %t", eof))
+	}
+	if more, ok := out["has_more"].(bool); ok {
+		header = append(header, fmt.Sprintf("has_more %t", more))
+	}
+	if sha, ok := out["sha256"].(string); ok && sha != "" {
+		header = append(header, "sha256 "+sha)
+	}
+
+	encoded, ok := out["data_b64"].(string)
+	if !ok {
+		return "", fmt.Errorf("read: reply carried no data_b64")
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", fmt.Errorf("read: data_b64 is not valid base64: %w", err)
+	}
+	body := string(data)
+	if !isText(data) {
+		body = fmt.Sprintf("[binary payload: %s — pass an offset and limit to page through it]", humanBytes(len(data)))
+	}
+	return strings.Join(header, " · ") + "\n" + body, nil
+}
+
+// isText reports whether a chunk is safe to print as UTF-8 text.
+func isText(b []byte) bool {
+	return utf8.Valid(b) && !bytes.ContainsRune(b, 0)
+}
+
+// number reads a JSON number — float64 from encoding/json — as an int.
+func number(v any) (int, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int(n), true
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	}
+	return 0, false
+}
+
 // humanBytes formats a byte count for a one-line transcript entry.
 func humanBytes(n int) string {
 	const unit = 1024
@@ -371,16 +466,42 @@ func humanBytes(n int) string {
 	return fmt.Sprintf("%.1f MiB", kib/unit)
 }
 
+// renderFunc turns an extension reply into transcript text.
+type renderFunc func(map[string]any) (string, error)
+
 // ext calls a Muse extension and renders the JSON result.
 func (m Model) ext(method string, params map[string]any, title string) tea.Cmd {
+	return m.extRender(method, params, title, jsonBody)
+}
+
+// extRender calls a Muse extension and renders its reply with render.
+func (m Model) extRender(method string, params map[string]any, title string, render renderFunc) tea.Cmd {
+	return extCmd(m.client.Extension, method, params, title, render)
+}
+
+// extCmd sends one extension request and renders its result. The send seam keeps
+// command builders testable without a live ACP client.
+func extCmd(send sendFunc, method string, params map[string]any, title string, render renderFunc) tea.Cmd {
 	return func() tea.Msg {
-		out, err := m.client.Extension(method, params)
+		out, err := send(method, params)
 		if err != nil {
 			return errMsg{err}
 		}
-		pretty, _ := json.MarshalIndent(out, "", "  ")
-		return extResultMsg{title: title, body: string(pretty)}
+		body, err := render(out)
+		if err != nil {
+			return errMsg{err}
+		}
+		return extResultMsg{title: title, body: body}
 	}
+}
+
+// jsonBody is the default renderer: the reply as pretty-printed JSON.
+func jsonBody(out map[string]any) (string, error) {
+	pretty, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(pretty), nil
 }
 
 func shortID(id string) string {
