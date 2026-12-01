@@ -323,6 +323,13 @@ These cannot be automated and stay with Tom:
   read, so Meta's Spaces content cannot be fetched today (swarm-72k).
   Phase 2 of the bead must answer content acquisition first (Link
   spaces read, file-write delivery, or local-only spaces) and stop
-  rather than fake it if none yields real Spaces content. Caveats:
+  rather than fake it if none yields real Spaces content. Added Dec 1:
+  phase 2 opens with a reverse-engineering attempt — probe for
+  undocumented spaces APIs via custom requests through the SDK
+  (LinkSession.request / stream_request take an arbitrary method and
+  path) or around it, plus the agent-side path: Muse itself can read
+  all spaces, so if it can send data to the harness it could enumerate
+  them and send their source through the harness, a tool call, or chat
+  content. Caveats:
   pixel is its own terminal app in a separate pane, not embedded in
   the Bubble Tea layout, and it is 282 MB of Electron.
