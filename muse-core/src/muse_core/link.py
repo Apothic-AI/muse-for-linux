@@ -37,6 +37,18 @@ from .mockstore import MockChatStore
 
 MAX_HISTORY_EVENTS = 50  # SDK: history returns at most the newest 50 events
 SUBSCRIBE_PATH = "/chat/subscribe"  # SDK: LinkSession.subscribe_chat's path
+
+# Muse's live event kinds, measured on the Link 2026-12-01 (model Muse Spark).
+# A reply is delta.message_start, one delta.text_append per fragment sharing
+# payload.message_id with increasing payload.seq, then delta.message_done.
+DELTA_START = "delta.message_start"
+DELTA_TEXT = "delta.text_append"
+DELTA_DONE = "delta.message_done"
+AGENT_STATUS = "agent.status"          # payload.activity_text: progress, not a reply
+
+#: Widest seq range worth scanning for a gap; beyond it, say nothing rather
+#: than enumerate thousands of numbers.
+MAX_SEQ_GAP_SCAN = 200
 MAX_STREAM_RECONNECTS = 2  # bounded: a dropped chat stream gets two more tries
 STREAM_RECONNECT_DELAY_S = 0.25
 
@@ -438,6 +450,30 @@ def gadget_available() -> bool:
     return sdk_seam.available()
 
 
+def _event_payload(event: dict) -> dict:
+    """An event's ``payload`` object, or an empty one."""
+    payload = event.get("payload") if isinstance(event, dict) else None
+    return payload if isinstance(payload, dict) else {}
+
+
+def _event_kind(event: dict) -> str:
+    """Muse's event kind. The measured live shape names it ``event``."""
+    for key in ("event", "type"):
+        value = event.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def _event_seq(event: dict) -> int | None:
+    """The event's ordering number: ``payload.seq`` first, then the top level."""
+    for source in (_event_payload(event), event):
+        seq = source.get("seq")
+        if isinstance(seq, int) and not isinstance(seq, bool):
+            return seq
+    return None
+
+
 def _http_status(exc: BaseException | None) -> int | None:
     """The HTTP status an SDK stream error carries, if it carries one."""
     status = getattr(exc, "status", None)
@@ -538,8 +574,94 @@ class _Subscription:
         return _stream_problem(self.failure)
 
 
+class _ReplyTurn:
+    """The text Muse streams for one message, assembled in payload.seq order.
+
+    Measured on the live Link: delta.message_start, one delta.text_append per
+    fragment with payload.text set and payload.message_id / increasing
+    payload.seq shared, then delta.message_done with no text. A fragment is
+    not an answer - the first one measured was "Got" - so nothing is returned
+    until message_done, and no other message's fragments join this turn.
+
+    seq is the stream's own numbering, shared with events that are not reply
+    text (agent.status and others), so a gap is reported only when the missing
+    number never arrived at all: then text really was dropped.
+    """
+
+    def __init__(self) -> None:
+        self.message_id: str | None = None
+        self.fragments: dict[int, str] = {}   # seq -> fragment, byte-exact
+        self.unsequenced: list[str] = []      # fragments with no seq, arrival order
+        self.direct: str | None = None        # an older shape names a whole reply
+        self.done = False
+        self.seen_seqs: set[int] = set()      # every seq the stream delivered
+
+    # -- ingestion ------------------------------------------------------
+    def note_seq(self, event: dict) -> None:
+        """Remember a seq the stream delivered, reply text or not."""
+        seq = _event_seq(event)
+        if seq is not None:
+            self.seen_seqs.add(seq)
+
+    def take(self, event: dict) -> None:
+        """Absorb one event. Deltas accumulate; other shapes finish the turn."""
+        if not isinstance(event, dict):
+            return
+        kind = _event_kind(event)
+        payload = _event_payload(event)
+        self.note_seq(event)
+        if kind in (DELTA_START, DELTA_TEXT, DELTA_DONE):
+            message_id = payload.get("message_id")
+            if not isinstance(message_id, str) or not message_id:
+                return  # cannot be correlated with a message, so never text
+            if self.message_id is None:
+                self.message_id = message_id
+            elif message_id != self.message_id:
+                return  # another message's fragments never join this reply
+            if kind == DELTA_TEXT:
+                text = payload.get("text")
+                if not isinstance(text, str) or not text:
+                    return
+                seq = _event_seq(event)
+                if seq is None:
+                    self.unsequenced.append(text)
+                else:
+                    self.fragments[seq] = text
+            elif kind == DELTA_DONE:
+                self.done = True
+            return
+        # An older shape (and the mock's) names a whole reply in one event.
+        text = _event_text(event)
+        if text:
+            self.direct = text
+            self.done = True
+
+    # -- result ---------------------------------------------------------
+    @property
+    def text(self) -> str:
+        """The reply: fragments joined in seq order, byte-exact (never padded)."""
+        if self.direct is not None:
+            return self.direct
+        return ("".join(self.fragments[seq] for seq in sorted(self.fragments))
+                + "".join(self.unsequenced))
+
+    @property
+    def empty(self) -> bool:
+        """True when nothing of a reply has arrived."""
+        return (self.direct is None and not self.fragments
+                and not self.unsequenced)
+
+    def gaps(self) -> list[int]:
+        """Seq numbers in the reply's range that never arrived at all."""
+        seqs = sorted(self.fragments)
+        if len(seqs) < 2 or seqs[-1] - seqs[0] > MAX_SEQ_GAP_SCAN:
+            return []
+        return [seq for seq in range(seqs[0], seqs[-1] + 1)
+                if seq not in self.fragments and seq not in self.seen_seqs]
+
+
 class RealLinkTransport(LinkTransport):
-    """Live Link via the official ``musegadget`` package.
+    """Live Link via the official musegadget package.
 
     Mirrors ``Service._session`` in the SDK's ``service.py``: pairing from
     ``pairing.json``, VM lookup with the pairing's access token, default VM,
@@ -563,6 +685,9 @@ class RealLinkTransport(LinkTransport):
         self._subs: dict[str, _Subscription] = {}
         self._ask_locks: dict[str, asyncio.Lock] = {}
         self._sent: set[str] = set()       # chats a message has been sent to
+        self._received: dict[str, int] = {}  # events appended per chat, ever
+        self._trimmed: dict[str, int] = {}   # events the history cap dropped
+        self._muse_activity: str | None = None  # agent.status activity_text
         self._stream_ended: str | None = None  # last terminal stream failure
         self._stream_note: str | None = None   # last reconnect, for status
         self._started = False
@@ -692,7 +817,10 @@ class RealLinkTransport(LinkTransport):
                     raise LinkError(
                         "could not follow Muse's replies "
                         f"({sub.problem()}); the message was not sent")
-            seen = len(self._buffers.get(session_id, []))
+            # Where this ask starts in the chat's events. Counted on the
+            # transport, not by buffer index: the pump trims the buffer to
+            # MAX_HISTORY_EVENTS, which would drift an index under us.
+            cursor = self._received.get(session_id, 0)
             await session.send_chat(message, session_id=session_id)
             self._sent.add(session_id)
             if fresh:
@@ -702,15 +830,18 @@ class RealLinkTransport(LinkTransport):
                     raise LinkError(
                         "sent the message, but could not follow Muse's replies "
                         f"({sub.problem()})")
+            turn = _ReplyTurn()
             while time.monotonic() < deadline:
                 # The cancel event is observed while the ask is in flight, not
                 # only after it returns: that is what made an Esc in the TUI
                 # hang the session for the whole wait.
                 _check_cancel(cancel)
-                for event in self._buffers.get(session_id, [])[seen:]:
-                    text = _event_text(event)
-                    if text:
-                        return text
+                cursor = self._consume(session_id, cursor, turn)
+                if turn.done:
+                    # The reply is every fragment joined - never the first one,
+                    # which is all a single delta.text_append carries.
+                    self._finish_turn(session_id, turn)
+                    return turn.text
                 if sub.finished:
                     # A reply that already arrived wins over the stream's end;
                     # with no reply, the failure is a failure, not an answer.
@@ -718,6 +849,12 @@ class RealLinkTransport(LinkTransport):
                         "the reply stream ended before Muse answered "
                         f"({sub.problem()})")
                 await _await_or_cancel(0.2, cancel)
+            # A deadline can land mid-reply. What arrived is returned and marked
+            # partial in status(), never presented as the whole answer.
+            if not turn.empty:
+                self._note(f"chat {session_id}: reply incomplete at the deadline "
+                           "(no delta.message_done); returning what arrived")
+                return turn.text
             raise LinkError(f"timed out after {timeout_s:g}s waiting for Muse's reply")
 
     def _ensure_subscriber(self, session_id: str) -> _Subscription:
@@ -760,7 +897,15 @@ class RealLinkTransport(LinkTransport):
                         attempts = 0
                     buf = self._buffers.setdefault(sub.session_id, [])
                     buf.append(event)
-                    del buf[: -MAX_HISTORY_EVENTS:]
+                    # Counted on the transport, so an ask's cursor survives the
+                    # history cap trimming the front of this buffer.
+                    self._received[sub.session_id] = (
+                        self._received.get(sub.session_id, 0) + 1)
+                    if len(buf) > MAX_HISTORY_EVENTS:
+                        drop = len(buf) - MAX_HISTORY_EVENTS
+                        del buf[:drop]
+                        self._trimmed[sub.session_id] = (
+                            self._trimmed.get(sub.session_id, 0) + drop)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -797,6 +942,45 @@ class RealLinkTransport(LinkTransport):
             await _await_or_cancel(min(0.05, remaining), cancel)
         return sub
 
+    def _note(self, text: str) -> None:
+        """A transport fact for status().detail: never a reply, never buffered."""
+        self._stream_note = text
+
+    def _consume(self, session_id: str, cursor: int, turn: "_ReplyTurn") -> int:
+        """Feed the turn every event this ask has not seen; return the cursor."""
+        buf = self._buffers.get(session_id, [])
+        trimmed = self._trimmed.get(session_id, 0)
+        if cursor < trimmed:
+            self._note(f"chat {session_id}: reply events outran the "
+                       f"{MAX_HISTORY_EVENTS}-event buffer; text may be incomplete")
+            cursor = trimmed
+        while cursor - trimmed < len(buf):
+            event = buf[cursor - trimmed]
+            if _event_kind(event) == AGENT_STATUS:
+                # Progress for the status line - never the reply, never text.
+                activity = _event_payload(event).get("activity_text")
+                if isinstance(activity, str) and activity.strip():
+                    self._muse_activity = activity.strip()
+                turn.note_seq(event)
+            else:
+                turn.take(event)
+            cursor += 1
+            if turn.done:
+                break
+        return cursor
+
+    def _finish_turn(self, session_id: str, turn: "_ReplyTurn") -> None:
+        """Record what the caller should know about the reply, in status detail."""
+        gaps = turn.gaps()
+        if gaps:
+            missing = ", ".join(str(seq) for seq in gaps)
+            self._note(f"chat {session_id}: reply seq gap (seq {missing} "
+                       "never arrived); text may be incomplete")
+        if turn.unsequenced:
+            self._note(f"chat {session_id}: reply fragments came without seq; "
+                       "joined in arrival order")
+
+
     async def exists(self, session_id: str) -> bool:
         session = self._require_session()
         side_chat = await session.open_side_chat(session_id)
@@ -831,6 +1015,10 @@ class RealLinkTransport(LinkTransport):
             pass
         session = self._session
         detail = "live Link" if self._started else "real transport, not started"
+        if self._muse_activity:
+            # agent.status is progress, never a reply: it belongs here, where
+            # the TUI status line can show it instead of a bare spinner.
+            detail = f"{detail}; Muse: {self._muse_activity}"
         if self._stream_note:
             detail = f"{detail}; {self._stream_note}"
         if self._stream_ended:
@@ -847,17 +1035,30 @@ class RealLinkTransport(LinkTransport):
 
 
 def _event_text(event: dict) -> str | None:
-    """Best-effort extraction of assistant text from a chat event."""
+    """One event's own text, payload first - a fragment, never a whole reply.
+
+    muse-core read top-level keys only, so a live reply (payload.text on
+    delta.text_append) was never seen and every ask timed out. A single
+    fragment is still not an answer: _ReplyTurn joins them all.
+    """
     if not isinstance(event, dict):
         return None
-    for key in ("text", "reply", "message", "content"):
-        value = event.get(key)
-        if isinstance(value, str) and value.strip():
-            return value
-        if isinstance(value, dict):
-            text = value.get("text")
-            if isinstance(text, str) and text.strip():
-                return text
+    kind = _event_kind(event)
+    if kind == AGENT_STATUS:
+        return None  # payload.activity_text is progress, not a reply
+    payload = _event_payload(event)
+    if kind == DELTA_TEXT:
+        text = payload.get("text")
+        return text if isinstance(text, str) and text else None
+    for source in (payload, event):
+        for key in ("text", "reply", "message", "content"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+            if isinstance(value, dict):
+                text = value.get("text")
+                if isinstance(text, str) and text.strip():
+                    return text
     return None
 
 
