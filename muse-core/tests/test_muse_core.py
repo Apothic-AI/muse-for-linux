@@ -19,15 +19,17 @@ def agent():
     return MuseAgent(link=MockLinkTransport(), device=DeviceCommands())
 
 
-def test_transport_selection_defaults_to_real_and_mock_is_explicit(monkeypatch):
-    """``--transport`` is the selector; absence means real (swarm-erj.34).
+def test_transport_selection_defaults_to_service_and_mock_is_explicit(monkeypatch):
+    """``--transport`` is the selector; absence means service (swarm-erj.45).
 
-    The old default was mock, which meant a forgotten flag silently gave a
-    user a mock conversation instead of a working gadget.
+    The mock default made a forgotten flag silently give a mock conversation;
+    the real default then made the core own the Link session. The service
+    socket is now the ordinary path, and "real" is the explicit fallback.
     """
     monkeypatch.delenv("MUSE_LINK_TRANSPORT", raising=False)
-    assert make_transport().kind == "real"
+    assert make_transport().kind == "service"
     assert make_transport("mock").kind == "mock"
+    assert make_transport("real").kind == "real"
 
 
 def test_extensions_advertised_in_capabilities():

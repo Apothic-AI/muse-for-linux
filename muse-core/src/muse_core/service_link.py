@@ -28,9 +28,11 @@ What the socket does **not** carry is stated rather than faked (see
 :data:`GAPS_NOTE`): ``open_side_chat`` (``exists``), voice notes, and any
 replayable history backlog. ``swarm-erj.46`` is where those get finished.
 
-The direct transport (:class:`muse_core.link.RealLinkTransport`) is untouched:
-this one is additive and selected with ``MUSE_LINK_TRANSPORT=service`` until
-``swarm-erj.45`` removes the direct-read workaround.
+Since ``swarm-erj.45`` this is the ordinary live path (``--transport``
+defaults to ``service``). The direct transport
+(:class:`muse_core.link.RealLinkTransport`) is kept as the explicit
+``--transport real`` fallback: it still passes live traffic, and it is the
+only path with voice notes until ``swarm-erj.46`` closes the socket gaps.
 """
 
 from __future__ import annotations
@@ -415,6 +417,7 @@ class ServiceLinkTransport(LinkTransport):
             registered=registered,
             muse_name=self._muse_name,
             node_id=None,  # the socket never exposes the device identity
+            endpoint=str(self._path),
             detail=detail,
         )
 
