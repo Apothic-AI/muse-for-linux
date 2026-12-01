@@ -428,15 +428,14 @@ class RealLinkTransport(LinkTransport):
 
     @staticmethod
     def _describe(identity, executor):
-        from musegadget.link_client import DeviceDescription
-        from musegadget import __version__ as version
-        return DeviceDescription(
+        """The registration description: our own identity and guide."""
+        from .identity import describe
+
+        return describe(
             node_id=identity.node_id,
             display_name=identity.ble_name,
-            version=version,
             commands=executor.specs(node_id=identity.node_id,
-                                    display_name=identity.ble_name,
-                                    version=version),
+                                    display_name=identity.ble_name),
         )
 
     async def close(self) -> None:

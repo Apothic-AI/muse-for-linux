@@ -58,6 +58,7 @@ real transport fails fast with `LinkNotPaired` and tells you how to pair.
 | `_ai.apothic/muse/device/file_read` | `fileops.read` — 64 KiB chunks, `data_b64` |
 | `_ai.apothic/muse/device/file_write` | `fileops.write` — 64 KiB chunks, partial + sha256 finalise |
 | `_ai.apothic/muse/device/health` | `executor.device_health` — uptime, load, memory, disk, temp |
+| `_ai.apothic/muse/device/guide` | muse-core's own guide (`identity.GUIDE`), also registered as the Link's `device.guide` command |
 | `_ai.apothic/muse/device/info` | `musegadget info` — identity, pairing state |
 | `_ai.apothic/muse/device/doctor` | `musegadget doctor` — setup checks |
 | `_ai.apothic/muse/device/pair` | `musegadget pair` — opens the BLE setup window |
@@ -149,6 +150,15 @@ flat: `exit_code`, `stdout`, `stderr`.
              "note": "The service stays connected to Muse and serves system.run / file.read / file.write / device.health."}}
 ```
 flat: `running`, `how_to`, `note`.
+
+`device.guide` — no params
+
+```json
+{"ok": true, "method": "device.guide", "error": null,
+ "payload": {"format": "markdown", "guide": "# Apothic Muse Core\n\n…"}}
+```
+flat: `format`, `guide`. The same guide is attached to `link.register` as
+`commands_v2["device.guide"]`, so Muse can fetch it from either side.
 
 A failure keeps the same four keys and an empty payload, e.g.
 `{"ok": false, "method": "device.file_read", "payload": {}, "error": "[Errno 2] No such file or directory: '/nope'"}`.

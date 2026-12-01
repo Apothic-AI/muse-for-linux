@@ -44,6 +44,7 @@ from acp.schema import (
 from . import herdr
 from .device import DeviceCommands, envelope
 from .extensions import EXTENSIONS, capability_meta
+from .identity import GUIDE
 from .link import (LinkCancelled, LinkError, LinkNotPaired,
                    LinkTransport, make_transport)
 
@@ -249,6 +250,10 @@ class MuseAgent(Agent):
         except Exception as exc:  # DeviceError, OSError, CLI trouble, ...
             return envelope(method, error=str(exc))
         return envelope(method, result)
+
+    async def _ext_guide(self, p: dict) -> dict:
+        # Like pair/run, this is a constant answer, not a command to run.
+        return envelope("device.guide", {"format": "markdown", "guide": GUIDE})
 
     async def _ext_health(self, p: dict) -> dict:
         return await self._device_result("device.health",

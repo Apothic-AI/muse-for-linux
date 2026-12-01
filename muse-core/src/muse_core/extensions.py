@@ -75,6 +75,12 @@ EXTENSIONS: dict[str, dict] = {
         "params": [],
         "optional": [],
     },
+    "ai.apothic/muse/device/guide": {
+        "group": "device",
+        "description": "device.guide: this host's usage guide (Markdown).",
+        "params": [],
+        "optional": [],
+    },
     "ai.apothic/muse/device/system_run": {
         "group": "device",
         "description": "system.run: run a shell command (/bin/bash -c).",
