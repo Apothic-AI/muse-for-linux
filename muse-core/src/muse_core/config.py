@@ -47,7 +47,7 @@ ENV_FLAGS = {
     ENDPOINT_ENV: "--endpoint",
 }
 
-TRANSPORTS = ("mock", "real")
+TRANSPORTS = ("mock", "real", "service")
 
 #: The musegadget service socket. Upstream's default, so the flag only matters
 #: when it is overridden.

@@ -221,3 +221,26 @@ def test_every_variable_config_knows_maps_to_a_flag():
     assert set(config.ENV_FLAGS) == set(ALL_VARIABLES)
     assert all(name.startswith(("MUSE_", "MUSEGADGET_")) for name in config.ENV_FLAGS)
     assert all(flag.startswith("--") for flag in config.ENV_FLAGS.values())
+# --- integration with swarm-erj.44 -------------------------------------------
+# The flag vocabulary and the transport factory are two places that must agree:
+# .34 shipped ("mock", "real") while .44 added the service-socket transport, so
+# config rejected --transport service before make_transport ever saw it (found
+# live, not by a test - which is why this is a test now). Asserted from both
+# sides so the next transport cannot be half-added.
+
+
+def test_every_transport_name_config_accepts_is_one_that_make_transport_builds():
+    from muse_core.config import TRANSPORTS
+    from muse_core.link import make_transport
+
+    for name in TRANSPORTS:
+        assert make_transport(name, state_dir="/tmp/muse-test-state") is not None
+
+
+def test_the_service_transport_is_selectable_by_flag_and_by_deprecated_variable(
+        monkeypatch):
+    from muse_core.config import from_argv
+
+    assert from_argv(["--transport", "service"]).transport == "service"
+    monkeypatch.setenv("MUSE_LINK_TRANSPORT", "service")
+    assert from_argv([]).transport == "service"
