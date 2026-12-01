@@ -42,7 +42,7 @@ from acp.schema import (
 )
 
 from . import herdr
-from .device import DeviceCommands, DeviceError
+from .device import DeviceCommands, envelope
 from .extensions import EXTENSIONS, capability_meta
 from .link import (LinkCancelled, LinkError, LinkNotPaired,
                    LinkTransport, make_transport)
@@ -242,63 +242,74 @@ class MuseAgent(Agent):
                 "node_id": status.node_id, "detail": status.detail}
 
     # -- extension handlers: device ---------------------------------------
-    async def _ext_health(self, p: dict) -> dict:
+    async def _device_result(self, method: str, call) -> dict:
+        """Run one device command and always answer with the one envelope."""
         try:
-            return await self._device.device_health()
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+            result = await call()
+        except Exception as exc:  # DeviceError, OSError, CLI trouble, ...
+            return envelope(method, error=str(exc))
+        return envelope(method, result)
+
+    async def _ext_health(self, p: dict) -> dict:
+        return await self._device_result("device.health",
+                                         self._device.device_health)
 
     async def _ext_system_run(self, p: dict) -> dict:
-        try:
-            return await self._device.system_run(
-                p["command"], cwd=p.get("cwd"), timeout_ms=p.get("timeout_ms"))
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+        return await self._device_result(
+            "device.system_run",
+            lambda: self._device.system_run(
+                p["command"], cwd=p.get("cwd"),
+                timeout_ms=p.get("timeout_ms")))
 
     async def _ext_file_read(self, p: dict) -> dict:
-        try:
-            return await self._device.file_read(
+        return await self._device_result(
+            "device.file_read",
+            lambda: self._device.file_read(
                 p["path"], offset=int(p.get("offset", 0)),
-                limit=p.get("limit"))
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+                limit=p.get("limit")))
 
     async def _ext_file_write(self, p: dict) -> dict:
-        try:
-            return await self._device.file_write(
+        return await self._device_result(
+            "device.file_write",
+            lambda: self._device.file_write(
                 p["path"], offset=int(p.get("offset", 0)),
-                data_b64=p.get("data_b64", ""), final=bool(p.get("final", False)),
-                sha256=p.get("sha256"), create_parents=bool(p.get("create_parents", False)),
-                overwrite=bool(p.get("overwrite", True)))
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+                data_b64=p.get("data_b64", ""),
+                final=bool(p.get("final", False)),
+                sha256=p.get("sha256"),
+                create_parents=bool(p.get("create_parents", False)),
+                overwrite=bool(p.get("overwrite", True))))
 
     async def _ext_info(self, p: dict) -> dict:
-        return await self._device.cli("info")
+        return await self._device_result("device.info",
+                                         lambda: self._device.cli("info"))
 
     async def _ext_doctor(self, p: dict) -> dict:
-        return await self._device.cli("doctor")
+        return await self._device_result("device.doctor",
+                                         lambda: self._device.cli("doctor"))
 
     async def _ext_pair(self, p: dict) -> dict:
         # Pairing opens a 10-minute BLE setup window and waits in the Muse
         # app — it must not block the ACP server. Report how to do it.
-        return {"ok": False,
-                "error": "pairing is interactive: run `musegadget pair` "
-                         "in a terminal, then add the device in the Muse "
-                         "app (Developer mode on, Settings > Devices). "
-                         "muse-core never handles the SDK token.",
-                "command": "musegadget pair"}
+        return envelope("device.pair", {
+            "ok": False,
+            "error": "pairing is interactive: run `musegadget pair` "
+                     "in a terminal, then add the device in the Muse "
+                     "app (Developer mode on, Settings > Devices). "
+                     "muse-core never handles the SDK token.",
+            "command": "musegadget pair"})
 
     async def _ext_unpair(self, p: dict) -> dict:
-        return await self._device.cli("unpair")
+        return await self._device_result("device.unpair",
+                                         lambda: self._device.cli("unpair"))
 
     async def _ext_run(self, p: dict) -> dict:
         # `musegadget run` is a daemon (stay connected, serve commands), not
         # a request/response call. Return how to start it; never block ACP.
-        return {"ok": True, "running": False,
-                "how_to": "musegadget run   (or: sudo systemctl start musegadget)",
-                "note": "The service stays connected to Muse and serves "
-                        "system.run / file.read / file.write / device.health."}
+        return envelope("device.run", {
+            "ok": True, "running": False,
+            "how_to": "musegadget run   (or: sudo systemctl start musegadget)",
+            "note": "The service stays connected to Muse and serves "
+                    "system.run / file.read / file.write / device.health."})
 
     # -- helpers ------------------------------------------------------------
     async def _send_update(self, session_id: str, update) -> None:
