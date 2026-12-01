@@ -36,6 +36,7 @@ from . import sdk as sdk_seam
 from .mockstore import MockChatStore
 
 MAX_HISTORY_EVENTS = 50  # SDK: history returns at most the newest 50 events
+SUBSCRIBE_PATH = "/chat/subscribe"  # SDK: LinkSession.subscribe_chat's path
 
 
 class LinkError(Exception):
@@ -431,6 +432,76 @@ def gadget_available() -> bool:
     return sdk_seam.available()
 
 
+def _http_status(exc: BaseException | None) -> int | None:
+    """The HTTP status an SDK stream error carries, if it carries one."""
+    status = getattr(exc, "status", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
+    return None
+
+
+def _stream_path(exc: BaseException | None) -> str:
+    """The request an SDK stream error names, defaulting to the chat stream."""
+    path = getattr(exc, "path", None)
+    return path if isinstance(path, str) and path else SUBSCRIBE_PATH
+
+
+def _is_unknown_chat(exc: BaseException | None) -> bool:
+    """True for the one expected refusal: HTTP 404 on ``/chat/subscribe``.
+
+    A side chat Muse has never seen does not exist to subscribe to — it comes
+    into being with its first message. The SDK treats that same 404 the same
+    way (``service.send_and_wait`` marks the chat ``fresh``).
+    """
+    return (isinstance(exc, ConnectionError)
+            and _http_status(exc) == 404
+            and _stream_path(exc) == SUBSCRIBE_PATH)
+
+
+def _stream_problem(exc: BaseException | None) -> str:
+    """Why a chat subscription ended, in words the caller can act on.
+
+    Never Muse's words: this explains the transport, and it is never a reply.
+    """
+    if exc is None:
+        return "Muse closed the reply stream"
+    status = _http_status(exc)
+    if status is not None:
+        return f"{_stream_path(exc)} failed: HTTP {status}"
+    if isinstance(exc, ValueError):  # the SDK's own size/protocol bounds
+        return str(exc)
+    return f"the reply stream failed ({type(exc).__name__})"
+
+
+class _Subscription:
+    """One chat's live subscription: did it open, and why did it end.
+
+    The pump that fills this records events it *received* and nothing else, so
+    a transport failure is never readable as Muse's reply: it lands here (and
+    in :meth:`RealLinkTransport.status`) instead of in the reply buffer.
+    """
+
+    def __init__(self, session_id: str) -> None:
+        self.session_id = session_id
+        self.opened = asyncio.Event()  # the SDK's opened=Event, set on accept
+        self.task: asyncio.Task | None = None
+        self.error: BaseException | None = None
+
+    @property
+    def finished(self) -> bool:
+        """True once the stream is over, cleanly or not."""
+        return self.task is not None and self.task.done()
+
+    @property
+    def failure(self) -> BaseException | None:
+        """The error that ended the stream, if it ended because of one."""
+        return self.error if self.finished else None
+
+    def problem(self) -> str:
+        """The ended stream's reason, for a message or a status detail."""
+        return _stream_problem(self.failure)
+
+
 class RealLinkTransport(LinkTransport):
     """Live Link via the official ``musegadget`` package.
 
@@ -453,8 +524,10 @@ class RealLinkTransport(LinkTransport):
         self._stop: asyncio.Event | None = None
         self._task: asyncio.Task | None = None
         self._buffers: dict[str, list[dict]] = {}
-        self._sub_tasks: dict[str, asyncio.Task] = {}
+        self._subs: dict[str, _Subscription] = {}
         self._ask_locks: dict[str, asyncio.Lock] = {}
+        self._sent: set[str] = set()       # chats a message has been sent to
+        self._stream_ended: str | None = None  # last stream failure, for status
         self._started = False
 
     # -- lifecycle ------------------------------------------------------
@@ -495,7 +568,7 @@ class RealLinkTransport(LinkTransport):
         from musegadget import config, muse_api, server_hosts, tls
         from musegadget.executor import Account, Executor
         from musegadget import commands as gadget_commands
-        from musegadget.identity import Identity
+        from musegadget.identity import Identity, load_or_create
         from musegadget.link_client import LinkSession
 
         tls.client_context()
@@ -507,7 +580,7 @@ class RealLinkTransport(LinkTransport):
             raise LinkUnavailable(f"VM lookup failed (status {status}); "
                                   "refresh the paired device credentials")
         vm = next((v for v in vms if v.get("is_default")), vms[0])
-        identity: Identity = Identity.load_or_create()
+        identity: Identity = load_or_create()
         identity = identity.for_pairing(pairing)
         executor = Executor(Account.current(),
                             gadget_commands.load(config.commands_dir()))
@@ -538,8 +611,9 @@ class RealLinkTransport(LinkTransport):
     async def close(self) -> None:
         if self._stop is not None:
             self._stop.set()
-        for task in list(self._sub_tasks.values()):
-            task.cancel()
+        for sub in list(self._subs.values()):
+            if sub.task is not None:
+                sub.task.cancel()
         if self._task is not None:
             try:
                 await asyncio.wait_for(self._task, timeout=5)
@@ -567,10 +641,30 @@ class RealLinkTransport(LinkTransport):
         _check_cancel(cancel)
         # One waiter per chat: replies do not name the message they answer.
         async with lock:
-            seen = len(self._buffers.get(session_id, []))
-            await self._ensure_subscriber(session_id)
-            await session.send_chat(message, session_id=session_id)
             deadline = time.monotonic() + timeout_s
+            # The SDK's own order (service.send_and_wait): follow first, so no
+            # reply can arrive before we are listening.
+            sub = await self._open_subscription(session_id, deadline, cancel)
+            fresh = False
+            if not sub.opened.is_set():
+                # Muse does not know a chat it has never been sent to: the
+                # message creates it, so this 404 is expected, not a failure.
+                if _is_unknown_chat(sub.failure) and session_id not in self._sent:
+                    fresh = True
+                else:
+                    raise LinkError(
+                        "could not follow Muse's replies "
+                        f"({sub.problem()}); the message was not sent")
+            seen = len(self._buffers.get(session_id, []))
+            await session.send_chat(message, session_id=session_id)
+            self._sent.add(session_id)
+            if fresh:
+                # The chat exists now, so this subscribe must succeed.
+                sub = await self._open_subscription(session_id, deadline, cancel)
+                if not sub.opened.is_set():
+                    raise LinkError(
+                        "sent the message, but could not follow Muse's replies "
+                        f"({sub.problem()})")
             while time.monotonic() < deadline:
                 # The cancel event is observed while the ask is in flight, not
                 # only after it returns: that is what made an Esc in the TUI
@@ -580,29 +674,64 @@ class RealLinkTransport(LinkTransport):
                     text = _event_text(event)
                     if text:
                         return text
+                if sub.finished:
+                    # A reply that already arrived wins over the stream's end;
+                    # with no reply, the failure is a failure, not an answer.
+                    raise LinkError(
+                        "the reply stream ended before Muse answered "
+                        f"({sub.problem()})")
                 await _await_or_cancel(0.2, cancel)
             raise LinkError(f"timed out after {timeout_s:g}s waiting for Muse's reply")
 
-    async def _ensure_subscriber(self, session_id: str) -> None:
-        if session_id in self._sub_tasks:
-            return
+    def _ensure_subscriber(self, session_id: str) -> _Subscription:
+        """Start the chat's subscriber unless it is running; return it.
+
+        Returns as soon as the stream task exists: the caller waits on
+        ``sub.opened`` (or on the task ending) with
+        :meth:`_open_subscription`. ``subscribe_chat``'s ``opened=Event`` is
+        the SDK's own signal that Muse accepted the subscription — muse-core
+        reads it rather than guessing with a sleep.
+        """
         session = self._require_session()
+        sub = self._subs.get(session_id)
+        if sub is not None and not sub.finished:
+            return sub
         self._buffers.setdefault(session_id, [])
+        sub = _Subscription(session_id)
+        sub.task = asyncio.create_task(self._pump(sub, session))
+        self._subs[session_id] = sub
+        return sub
 
-        async def _pump():
-            try:
-                async for event in session.subscribe_chat(session_id):
-                    buf = self._buffers.setdefault(session_id, [])
-                    buf.append(event)
-                    del buf[: -MAX_HISTORY_EVENTS:]
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # keep the buffer; report via status
-                self._buffers.setdefault(session_id, []).append(
-                    {"type": "event", "role": "system",
-                     "text": f"subscription ended: {exc}"})
+    async def _pump(self, sub: _Subscription, session) -> None:
+        """Buffer the chat's events. A stream failure is never an event."""
+        try:
+            async for event in session.subscribe_chat(sub.session_id,
+                                                      opened=sub.opened):
+                buf = self._buffers.setdefault(sub.session_id, [])
+                buf.append(event)
+                del buf[: -MAX_HISTORY_EVENTS:]
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # Recorded on the subscription and in status — never appended to
+            # the reply buffer, where the reply loop would read it as Muse's
+            # answer. That lie is what this bead removes.
+            sub.error = exc
+            self._stream_ended = (_stream_problem(exc)
+                                  + f" (chat {sub.session_id})")
 
-        self._sub_tasks[session_id] = asyncio.create_task(_pump())
+    async def _open_subscription(self, session_id: str, deadline: float,
+                                 cancel: "asyncio.Event | None" = None,
+                                 ) -> _Subscription:
+        """Return the chat's subscription once it opened, ended, or timed out."""
+        sub = self._ensure_subscriber(session_id)
+        while not sub.opened.is_set() and not sub.finished:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            _check_cancel(cancel)
+            await _await_or_cancel(min(0.05, remaining), cancel)
+        return sub
 
     async def exists(self, session_id: str) -> bool:
         session = self._require_session()
@@ -611,7 +740,7 @@ class RealLinkTransport(LinkTransport):
 
     async def history(self, session_id: str) -> list[dict]:
         # Link has no backlog: history is what the live subscription saw.
-        await self._ensure_subscriber(session_id)
+        self._ensure_subscriber(session_id)
         await asyncio.sleep(0.1)
         return [dict(e) for e in self._buffers.get(session_id, [])[-MAX_HISTORY_EVENTS:]]
 
@@ -637,12 +766,17 @@ class RealLinkTransport(LinkTransport):
         except Exception:
             pass
         session = self._session
+        detail = "live Link" if self._started else "real transport, not started"
+        if self._stream_ended:
+            # A terminal stream failure is a transport fact the caller reads
+            # here, not a buffer entry it mistakes for a reply.
+            detail = f"{detail}; reply stream ended: {self._stream_ended}"
         return LinkStatus(
             transport="real", paired=paired,
             registered=bool(session and session.registered.is_set()),
             muse_name=getattr(session, "muse_name", None),
             node_id=node_id,
-            detail="live Link" if self._started else "real transport, not started",
+            detail=detail,
         )
 
 
