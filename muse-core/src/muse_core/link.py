@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import os
 import sys
 import time
@@ -45,6 +46,40 @@ class LinkNotPaired(LinkError):
 
 class LinkUnavailable(LinkError):
     """The real Link cannot be used right now (no service, no SDK, ...)."""
+
+
+class LinkCancelled(LinkError):
+    """The caller cancelled the ask; no reply was consumed."""
+
+
+def _check_cancel(cancel: "asyncio.Event | None") -> None:
+    """Raise :class:`LinkCancelled` if the caller has given up on this ask."""
+    if cancel is not None and cancel.is_set():
+        raise LinkCancelled("ask cancelled before Muse replied")
+
+
+async def _await_or_cancel(delay_s: float,
+                           cancel: "asyncio.Event | None" = None) -> None:
+    """Sleep `delay_s`, but abandon the wait the moment `cancel` is set.
+
+    A polling loop uses this instead of a bare sleep so a cancel does not have
+    to wait out the poll interval — the same reason it is used between the
+    parts of a multi-part reply.
+    """
+    _check_cancel(cancel)
+    if delay_s <= 0:
+        return
+    if cancel is None:
+        await asyncio.sleep(delay_s)
+        return
+    waiter = asyncio.ensure_future(cancel.wait())
+    try:
+        await asyncio.wait({waiter}, timeout=delay_s)
+    finally:
+        waiter.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await waiter
+    _check_cancel(cancel)
 
 
 @dataclass
@@ -72,8 +107,14 @@ class LinkTransport:
         """Send a user message to Muse (``send`` primitive)."""
         raise NotImplementedError
 
-    async def ask(self, message: str, session_id: str, timeout_s: float = 120) -> str:
-        """Send and wait for Muse's reply (``ask`` primitive)."""
+    async def ask(self, message: str, session_id: str, timeout_s: float = 120,
+                  cancel: asyncio.Event | None = None) -> str:
+        """Send and wait for Muse's reply (``ask`` primitive).
+
+        ``cancel``, when given, is observed while the reply is awaited: a set
+        event abandons the wait by raising :class:`LinkCancelled`, so a
+        cancelled session never waits out the full timeout.
+        """
         raise NotImplementedError
 
     async def exists(self, session_id: str) -> bool:
@@ -191,17 +232,16 @@ class MockLinkTransport(LinkTransport):
             self._session(session_id).log(role, text)
 
     async def _play(self, behaviour: MockAsk, message: str,
-                    session_id: str) -> str:
+                    session_id: str, cancel: asyncio.Event | None = None) -> str:
         """Carry out a scripted ask and record what Muse would have said."""
         if behaviour.mode == "parts":
             chunks = []
             for part in behaviour.parts:
-                await asyncio.sleep(behaviour.delay_s)
+                await _await_or_cancel(behaviour.delay_s, cancel)
                 await self._log(session_id, "assistant", part)
                 chunks.append(part)
             return "".join(chunks)
-        if behaviour.delay_s:
-            await asyncio.sleep(behaviour.delay_s)
+        await _await_or_cancel(behaviour.delay_s, cancel)
         reply = (behaviour.message if behaviour.message is not None
                  else self._mock_reply(message, session_id))
         await self._log(session_id, "assistant", reply)
@@ -225,11 +265,14 @@ class MockLinkTransport(LinkTransport):
         return {"ok": True, "sent": True, "session_id": session_id,
                 "transport": "mock"}
 
-    async def ask(self, message: str, session_id: str, timeout_s: float = 120) -> str:
+    async def ask(self, message: str, session_id: str, timeout_s: float = 120,
+                  cancel: asyncio.Event | None = None) -> str:
+        _check_cancel(cancel)
         behaviour = self._next_ask(session_id)
         if behaviour is None:
             # Default path: unchanged, byte for byte.
             await self.send(message, session_id)
+            _check_cancel(cancel)
             return self._mock_reply(message, session_id)
         # The unusable-Link modes raise before the message is logged, exactly
         # as the real transport raises from start() before send_chat.
@@ -240,7 +283,7 @@ class MockLinkTransport(LinkTransport):
         if behaviour.mode == "error":
             raise LinkError(behaviour.message or "mock Link failure")
         await self._log(session_id, "user", message)
-        return await self._play(behaviour, message, session_id)
+        return await self._play(behaviour, message, session_id, cancel)
 
     async def exists(self, session_id: str) -> bool:
         return session_id in self._sessions
@@ -421,9 +464,11 @@ class RealLinkTransport(LinkTransport):
                 "session_id": session_id, "transport": "real",
                 "result": result}
 
-    async def ask(self, message: str, session_id: str, timeout_s: float = 120) -> str:
+    async def ask(self, message: str, session_id: str, timeout_s: float = 120,
+                  cancel: asyncio.Event | None = None) -> str:
         session = self._require_session()
         lock = self._ask_locks.setdefault(session_id, asyncio.Lock())
+        _check_cancel(cancel)
         # One waiter per chat: replies do not name the message they answer.
         async with lock:
             seen = len(self._buffers.get(session_id, []))
@@ -431,11 +476,15 @@ class RealLinkTransport(LinkTransport):
             await session.send_chat(message, session_id=session_id)
             deadline = time.monotonic() + timeout_s
             while time.monotonic() < deadline:
+                # The cancel event is observed while the ask is in flight, not
+                # only after it returns: that is what made an Esc in the TUI
+                # hang the session for the whole wait.
+                _check_cancel(cancel)
                 for event in self._buffers.get(session_id, [])[seen:]:
                     text = _event_text(event)
                     if text:
                         return text
-                await asyncio.sleep(0.2)
+                await _await_or_cancel(0.2, cancel)
             raise LinkError(f"timed out after {timeout_s:g}s waiting for Muse's reply")
 
     async def _ensure_subscriber(self, session_id: str) -> None:

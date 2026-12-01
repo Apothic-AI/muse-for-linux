@@ -18,6 +18,7 @@ on error. Best-effort only.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from typing import Any
 
@@ -43,7 +44,8 @@ from acp.schema import (
 from . import herdr
 from .device import DeviceCommands, DeviceError
 from .extensions import EXTENSIONS, capability_meta
-from .link import LinkError, LinkNotPaired, LinkTransport, make_transport
+from .link import (LinkCancelled, LinkError, LinkNotPaired,
+                   LinkTransport, make_transport)
 
 
 class MuseAgent(Agent):
@@ -128,8 +130,11 @@ class MuseAgent(Agent):
             await self._send_update(
                 session_id, update_agent_thought(
                     text_block("Asking Muse over Link…")))
-            reply = await self._link.ask(text, session_id)
-            if cancel.is_set():
+            reply = await self._ask_with_cancel(text, session_id, cancel)
+            if reply is None or cancel.is_set():
+                # Belt and braces: the post-ask check stays, but the race in
+                # _ask_with_cancel is what makes a cancel prompt.
+                await herdr.report("done", session_id, "cancelled")
                 return PromptResponse(stop_reason="cancelled")
             session["messages"].append({"role": "user", "text": text})
             session["messages"].append({"role": "assistant", "text": reply})
@@ -142,9 +147,40 @@ class MuseAgent(Agent):
                 session_id, update_agent_message(text_block(str(exc))))
             await herdr.report("blocked", session_id, "not paired")
             return PromptResponse(stop_reason="end_turn")
+        except LinkCancelled as exc:
+            # A cancelled ask is not a failure: nothing is appended to the
+            # conversation and the session goes back to idle.
+            await herdr.report("done", session_id, str(exc)[:200])
+            return PromptResponse(stop_reason="cancelled")
         except (LinkError, asyncio.CancelledError) as exc:
             await herdr.report("blocked", session_id, str(exc)[:200])
             raise
+
+    async def _ask_with_cancel(self, text: str, session_id: str,
+                               cancel: asyncio.Event) -> str | None:
+        """Ask Muse, abandoning the wait the moment ``cancel`` is set.
+
+        The event goes to the transport too, so the real ask's polling loop
+        stops of its own accord; the race below is the belt-and-braces that
+        keeps a transport which cannot observe it — or a long await already in
+        flight — from hanging the session. ``None`` means cancelled.
+        """
+        ask = asyncio.ensure_future(
+            self._link.ask(text, session_id, cancel=cancel))
+        cancelled = asyncio.ensure_future(cancel.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {ask, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            cancelled.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await cancelled
+        if ask in done:
+            return ask.result()  # re-raises LinkNotPaired / LinkError here
+        ask.cancel()
+        # Let the transport unwind, so no task outlives the prompt.
+        await asyncio.gather(ask, return_exceptions=True)
+        return None
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         event = self._cancel.get(session_id)
