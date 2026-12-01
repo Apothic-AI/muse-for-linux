@@ -173,6 +173,28 @@ MUSE_LINK_TRANSPORT=real ./run.sh
 is not already importable (the official ACP Python SDK, 0.8.1, cloned at
 `~/Code/acp-python`). Or install it once: `pip install -e ~/Code/acp-python`.
 
+### Real mode also needs the gadget SDK
+
+Mock mode needs neither of these; `MUSE_LINK_TRANSPORT=real` needs both.
+
+- **The SDK clone.** `musegadget` is imported from
+  `~/Code/muse-gadget-sdk/linux/src` (override with `MUSE_GADGET_SDK_SRC`);
+  it is a clone on disk, not a package on PyPI, so it is **not** a declared
+  dependency. Install it with `pip install -e ~/Code/muse-gadget-sdk/linux`,
+  or leave its `src` on `PYTHONPATH`. Without it the real transport refuses
+  to start and names the path it looked in.
+- **The SDK's own runtime wheels.** Whatever `musegadget` imports is real
+  mode's problem too. `websockets` is declared here (`>=15`, the floor in the
+  SDK's `pyproject.toml`) because the Link client's HTTP streams ride on it —
+  it is installed by `pip install -e .`. `cryptography` (`>=3.3.2`, the SDK
+  floor) comes from the distro on devices, e.g. Debian's
+  `python3-cryptography`; install it if importing `musegadget.link_client`
+  fails.
+
+`tests/test_declared_dependencies.py` fails when a shipped module imports
+something nobody declared, and when `websockets` is missing or below the
+SDK's floor.
+
 ## ✅ Test
 
 ```sh

@@ -10,10 +10,10 @@ that 404 as if it were Muse's reply.
 from __future__ import annotations
 
 import asyncio
-import sys
-import types
 
 import pytest
+
+from stub_musegadget import install as install_stub_musegadget
 
 from muse_core.link import (MAX_STREAM_RECONNECTS, LinkError,
                             RealLinkTransport)
@@ -308,104 +308,6 @@ async def test_reconnects_are_bounded_and_then_the_reason_is_raised():
     assert session.subscribe_calls == MAX_STREAM_RECONNECTS + 1
 
 
-class StubIdentity:
-    """What the SDK's ``musegadget.identity.Identity`` offers.
-
-    ``load_or_create`` is deliberately *not* here: the SDK keeps it at module
-    level, which is the fix this stub proves link.py calls.
-    """
-
-    node_id = "stub-node-id"
-    ble_name = "stub-muse-core"
-
-    def for_pairing(self, pairing):
-        built["paired_with"] = pairing
-        return self
-
-
-class StubExecutor:
-    def __init__(self, account, commands):
-        built["executor_args"] = (account, commands)
-
-    def run(self, command, params, timeout_ms=None):
-        return {"ok": True, "payload": {"stdout": "stub\n", "exit_code": 0}}
-
-    def specs(self, node_id=None, display_name=None):
-        built["specs"] = (node_id, display_name)
-        return {"device.health": {"description": "stub"}}
-
-
-class StubSession:
-    def __init__(self, **kwargs):
-        built["session_kwargs"] = kwargs
-
-    async def run(self, stop):
-        built["ran"] = True
-        return None
-
-
-built: dict = {}
-
-
-def stub_musegadget(monkeypatch) -> dict:
-    """A ``musegadget`` package whose identity lives at module level."""
-    built.clear()
-
-    def load_or_create(directory=None, random_bytes=None):
-        built["loaded"] = True
-        return StubIdentity()
-
-    class Account:
-        @staticmethod
-        def current():
-            return "stub-account"
-
-    def fetch_vms_with_status(token, api):
-        built["token"] = token
-        return ([{"vm_id": "vm-1", "vm_name": "stub", "is_default": True}], 200)
-
-    package = types.ModuleType("musegadget")
-    config = types.ModuleType("musegadget.config")
-    config.commands_dir = lambda: "/tmp/stub-commands"
-    muse_api = types.ModuleType("musegadget.muse_api")
-    muse_api.api_root = lambda url: "https://stub.invalid/"
-    muse_api.fetch_vms_with_status = fetch_vms_with_status
-    server_hosts = types.ModuleType("musegadget.server_hosts")
-    server_hosts.noise_host = lambda host: "stub.noise.invalid"
-    tls = types.ModuleType("musegadget.tls")
-    tls.client_context = lambda: object()
-    identity = types.ModuleType("musegadget.identity")
-    identity.Identity = StubIdentity
-    identity.load_or_create = load_or_create
-    executor = types.ModuleType("musegadget.executor")
-    executor.Executor = StubExecutor
-    executor.Account = Account
-    commands = types.ModuleType("musegadget.commands")
-    commands.load = lambda directory: {"directory": directory}
-    link_client = types.ModuleType("musegadget.link_client")
-    link_client.LinkSession = StubSession
-
-    package.config = config
-    package.muse_api = muse_api
-    package.server_hosts = server_hosts
-    package.tls = tls
-    package.identity = identity
-    package.executor = executor
-    package.commands = commands
-    package.link_client = link_client
-    for name, module in (("musegadget", package),
-                         ("musegadget.config", config),
-                         ("musegadget.muse_api", muse_api),
-                         ("musegadget.server_hosts", server_hosts),
-                         ("musegadget.tls", tls),
-                         ("musegadget.identity", identity),
-                         ("musegadget.executor", executor),
-                         ("musegadget.commands", commands),
-                         ("musegadget.link_client", link_client)):
-        monkeypatch.setitem(sys.modules, name, module)
-    return built
-
-
 async def test_the_construction_path_calls_the_module_level_load_or_create(
         monkeypatch):
     """``Identity.load_or_create()`` does not exist in the SDK.
@@ -414,7 +316,7 @@ async def test_the_construction_path_calls_the_module_level_load_or_create(
     transport's session against a stubbed SDK and asserts the module-level
     function is what ran. A future rename in link.py fails here instead.
     """
-    stub = stub_musegadget(monkeypatch)
+    stub = install_stub_musegadget(monkeypatch)
     link = RealLinkTransport()
     link._pairing = {"access_token": "stub-token", "api_url_v2": ""}
     link._stop = asyncio.Event()
