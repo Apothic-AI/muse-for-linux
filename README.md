@@ -118,12 +118,13 @@ The service socket is the ordinary path (`docs/design/provisioning.md` §3);
 # TUI, live Muse (paired gadget, service running). The core selects service with no flag.
 cd muse-tui && go run .
 
-# TUI against the mock Link (no pairing, no gadget). Until muse-tui passes the
-# flag itself (swarm-erj.35), mock reaches the core through its deprecated variable.
-cd muse-tui && MUSE_LINK_TRANSPORT=mock go run .
+# TUI against the mock Link (no pairing, no gadget). Mock is a flag: with no
+# flag the core means live, so an unpaired machine fails rather than pretending.
+cd muse-tui && go run . --mock
 
-# Headless end-to-end check (no TTY)
+# Headless check (no TTY); --mock for the no-gadget form
 go run . --headless --prompt "hello Muse"
+go run . --headless --mock --prompt "hello Muse"
 
 # ACP server alone
 cd muse-core && ./run.sh                    # service, the default (musegadget socket)

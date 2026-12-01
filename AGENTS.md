@@ -56,17 +56,27 @@ Rules that follow, and they are not stylistic:
 ## Running each half
 
 ```sh
-# TUI against mock Link (no pairing, this is the default path)
+# Live Muse, the default: the core speaks the musegadget service socket.
+# This needs a paired gadget (the operator pairs; no lane can).
 cd muse-tui && go run .
 
-# Headless end-to-end check, no TTY — the mode the passing run used
+# Mock Link — no pairing, no gadget. MOCK IS A FLAG, NOT THE DEFAULT:
+# an unset transport now means live, so a bare `go run .` on an unpaired
+# machine fails instead of quietly handing you a mock conversation.
+cd muse-tui && go run . --mock
+
+# Headless check, no TTY — add --mock for the no-gadget form
 cd muse-tui && go run . --headless --prompt "hello Muse"
+cd muse-tui && go run . --headless --mock --prompt "hello Muse"
 
 # ACP server alone
-cd muse-core && ./run.sh
+cd muse-core && ./run.sh                    # service socket (default)
+cd muse-core && ./run.sh --transport mock   # mock
+cd muse-core && ./run.sh --transport real   # direct Link (explicit fallback)
 
-# Live Muse — operator only, after `musegadget pair`
+# Live Link via the direct transport, operator only, after `musegadget pair`
 MUSE_LINK_TRANSPORT=real go run .
+# The variable is deprecated and warns; --transport is the supported form.
 ```
 
 Tests live in `muse-core/tests` (Python) and beside the Go code in `muse-tui/internal`. A change
