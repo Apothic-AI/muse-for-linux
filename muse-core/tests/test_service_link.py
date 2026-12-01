@@ -1,0 +1,362 @@
+"""ServiceLinkTransport against a fake musegadget service socket.
+
+No gadget, no pairing, no token: a real Unix socket in a temp directory speaks
+the service's own protocol (``musegadget/service.py``: one JSON line in, one
+out; ``{"op": "subscribe_chat"}`` NDJSON; ``{"op": "muse_name"}``), so the
+transport's own code is what runs here.
+
+The class this covers is the design's answer to pairing state
+(``docs/design/provisioning.md`` §3): the credential is a socket connection,
+so this file also grep-gates ``service_link.py`` for pairing/identity/token
+names — the module that speaks to the service must not read the state the
+service owns.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import contextlib
+import json
+import pathlib
+
+import pytest
+
+import muse_core.service_link as service_link_module
+from muse_core.link import (LinkCancelled, LinkError, LinkNotPaired,
+                            LinkUnavailable, MockLinkTransport,
+                            RealLinkTransport, make_transport)
+from muse_core.service_link import (MAX_WAIT_S, GAPS_NOTE,
+                                    ServiceLinkTransport)
+
+
+async def respond(writer, payload: dict) -> None:
+    """Write one JSON line, as the service does."""
+    writer.write(json.dumps(payload).encode() + b"\n")
+    await writer.drain()
+
+
+class FakeService:
+    """The service's local socket API, scripted per test."""
+
+    def __init__(self, path: pathlib.Path) -> None:
+        self.path = path
+        self.requests: list[dict] = []
+        self.handler = None  # async (request, reader, writer) -> None
+        self._server = None
+        self._connections: set[asyncio.Task] = set()
+        #: Set by stop(): a handler that holds a connection open waits on this
+        #: instead of sleeping, so a test never pays for that wait in teardown.
+        self.closed = asyncio.Event()
+
+    async def start(self) -> None:
+        if self.path.exists():
+            self.path.unlink()
+        self._server = await asyncio.start_unix_server(self._handle, str(self.path))
+
+    async def stop(self) -> None:
+        self.closed.set()          # release handlers holding a connection open
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+        if self._connections:
+            pending = set(self._connections)
+            await asyncio.wait(pending, timeout=1.0)
+            for task in pending:
+                task.cancel()
+        with contextlib.suppress(FileNotFoundError):
+            self.path.unlink()
+
+    async def _handle(self, reader, writer) -> None:
+        task = asyncio.current_task()
+        self._connections.add(task)
+        try:
+            line = await reader.readline()
+            if not line:
+                return
+            request = json.loads(line)
+            self.requests.append(request)
+            await self.handler(request, reader, writer)
+        except asyncio.CancelledError:
+            raise
+        finally:
+            self._connections.discard(task)
+            writer.close()
+
+
+@pytest.fixture
+async def service(tmp_path):
+    fake = FakeService(tmp_path / "musegadget.sock")
+    await fake.start()
+    try:
+        yield fake
+    finally:
+        await fake.stop()
+
+
+def answering(payload: dict, *, muse_name: str | None = "Nova"):
+    """A handler that answers every request with ``payload`` (and the name)."""
+    async def handler(request, reader, writer):
+        if request.get("op") == "muse_name":
+            await respond(writer, {"ok": True, "muse_name": muse_name})
+            return
+        await respond(writer, payload)
+    return handler
+
+
+async def wait_for(predicate, timeout_s: float = 3.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    while not predicate():
+        assert loop.time() < deadline, "condition never became true"
+        await asyncio.sleep(0.01)
+
+
+# -- the protocol on the wire ---------------------------------------------
+
+async def test_send_speaks_the_socket_protocol(service):
+    service.handler = answering({"ok": True, "response": {"message_id": "m-1"}})
+    link = ServiceLinkTransport(service.path)
+
+    result = await link.send("hello", "chat-1")
+
+    assert result["ok"] is True
+    assert result["transport"] == "service"
+    assert service.requests == [{"message": "hello", "session_id": "chat-1"}]
+
+
+async def test_ask_sends_one_waiting_request_and_returns_the_reply(service):
+    service.handler = answering({"ok": True, "reply": "Hello back, Tom"})
+    link = ServiceLinkTransport(service.path)
+
+    reply = await link.ask("hi", "chat-2", timeout_s=5)
+
+    assert reply == "Hello back, Tom"
+    assert service.requests == [
+        {"message": "hi", "wait": 5, "session_id": "chat-2"}]
+
+
+async def test_the_wait_is_capped_at_the_services_own_limit(service):
+    service.handler = answering({"ok": True, "reply": "fine"})
+    link = ServiceLinkTransport(service.path)
+
+    await link.ask("hi", "chat-3", timeout_s=10_000)
+
+    assert service.requests[0]["wait"] == MAX_WAIT_S
+
+
+async def test_a_waiting_request_with_no_answer_is_an_error_not_empty_text(service):
+    """The service says why it stopped; that is a failure, not Muse's answer."""
+    service.handler = answering({"ok": True, "reply": None,
+                                 "detail": "no answer within 5 seconds"})
+    link = ServiceLinkTransport(service.path)
+
+    with pytest.raises(LinkError) as raised:
+        await link.ask("hi", "chat-4", timeout_s=5)
+
+    assert "no answer within 5 seconds" in str(raised.value)
+
+
+async def test_a_partial_answer_is_returned_and_marked_in_status(service):
+    service.handler = answering({"ok": True, "reply": "Got so far",
+                                 "partial": True,
+                                 "detail": "Muse was still answering"})
+    link = ServiceLinkTransport(service.path)
+
+    reply = await link.ask("hi", "chat-5", timeout_s=5)
+
+    assert reply == "Got so far"
+    assert "still answering" in (await link.status()).detail
+
+
+async def test_an_unpaired_service_is_one_sentence_and_a_re_pair_action(service):
+    service.handler = answering({"ok": False, "error": "not connected to the Muse"})
+    link = ServiceLinkTransport(service.path)
+
+    with pytest.raises(LinkNotPaired) as raised:
+        await link.ask("hi", "chat-6", timeout_s=5)
+
+    message = str(raised.value)
+    assert "no longer paired" in message
+    assert "pair this device again" in message
+    assert "refresh" not in message.lower()
+
+
+async def test_the_socket_never_exposes_a_token_and_ask_never_asks_for_one(service):
+    service.handler = answering({"ok": True, "reply": "ok"})
+    link = ServiceLinkTransport(service.path)
+
+    await link.ask("hi", "chat-7", timeout_s=2)
+
+    assert "token" not in json.dumps(service.requests).lower()
+
+
+# -- the one honest state for a missing service ---------------------------
+
+async def test_a_service_that_is_not_running_is_one_state_not_a_traceback(tmp_path):
+    link = ServiceLinkTransport(tmp_path / "missing.sock")
+
+    with pytest.raises(LinkUnavailable) as raised:
+        await link.start()
+    assert "not running" in str(raised.value)
+    assert "musegadget.service" in str(raised.value)
+
+    with pytest.raises(LinkUnavailable):
+        await link.ask("hi", "chat-8", timeout_s=2)
+
+    status = await link.status()  # reports, never raises
+    assert "not running" in status.detail
+    assert status.paired is False
+
+
+async def test_a_dropped_subscription_reconnects_and_keeps_its_events(service):
+    subscriptions = {"count": 0}
+
+    async def handler(request, reader, writer):
+        if request.get("op") != "subscribe_chat":
+            await respond(writer, {"ok": True, "muse_name": "Nova"})
+            return
+        subscriptions["count"] += 1
+        which = subscriptions["count"]
+        await respond(writer, {"type": "ready"})
+        await respond(writer, {"type": "chat_event",
+                               "event": {"type": "event", "role": "assistant",
+                                         "text": f"event {which}"}})
+        if which == 1:
+            return  # EOF: the service dropped the stream without a word
+        await service.closed.wait()  # hold the second one open
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+
+    events = await link.history("chat-9")
+    await wait_for(lambda: len(link._buffers.get("chat-9", [])) == 2)
+
+    texts = [event["text"] for event in link._buffers["chat-9"]]
+    assert texts == ["event 1", "event 2"]
+    assert len(events) >= 1
+    assert "reconnected" in (await link.status()).detail
+    await link.close()
+
+
+async def test_a_terminal_error_record_ends_the_subscription_honestly(service):
+    async def handler(request, reader, writer):
+        if request.get("op") != "subscribe_chat":
+            await respond(writer, {"ok": False, "error": "not connected to the Muse"})
+            return
+        await respond(writer, {"type": "ready"})
+        await respond(writer, {"type": "chat_event",
+                               "event": {"type": "event", "role": "assistant",
+                                         "text": "kept"}})
+        await respond(writer, {"type": "error",
+                               "error": "not connected to the Muse"})
+        await service.closed.wait()
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+
+    await link.history("chat-10")
+    sub = link._subs["chat-10"]
+    await wait_for(lambda: sub.finished)
+
+    assert isinstance(sub.error, LinkNotPaired)
+    assert [event["text"] for event in link._buffers["chat-10"]] == ["kept"]
+    assert "no longer paired" in (await link.status()).detail
+    await link.close()
+
+
+async def test_muse_name_reaches_status(service):
+    service.handler = answering({"ok": True, "reply": "x"}, muse_name="Nova")
+    link = ServiceLinkTransport(service.path)
+
+    status = await link.status()
+
+    assert status.transport == "service"
+    assert status.muse_name == "Nova"
+    assert status.paired is True
+    assert status.registered is True
+
+
+async def test_ask_stops_when_the_caller_cancels(service):
+    """An Esc must not wait out the service's whole ``wait``."""
+    async def handler(request, reader, writer):
+        await service.closed.wait()  # hold the request open, answer never
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+    cancel = asyncio.Event()
+
+    task = asyncio.create_task(
+        link.ask("hi", "chat-11", timeout_s=30, cancel=cancel))
+    await asyncio.sleep(0.1)
+    cancel.set()
+
+    with pytest.raises(LinkCancelled):
+        await asyncio.wait_for(task, timeout=3)
+
+
+# -- the gaps, said out loud ----------------------------------------------
+
+async def test_the_socket_gaps_are_stated_not_faked(service):
+    service.handler = answering({"ok": True, "reply": "x"})
+    link = ServiceLinkTransport(service.path)
+
+    with pytest.raises(LinkUnavailable) as raised:
+        await link.exists("chat-12")
+    assert "cannot say whether a chat exists" in str(raised.value)
+    assert "swarm-erj.46" in str(raised.value)
+
+    with pytest.raises(LinkUnavailable) as raised:
+        await link.voice("", "chat-12")
+    assert "voice notes need the direct Link" in str(raised.value)
+
+    status = await link.status()
+    assert GAPS_NOTE in status.detail
+
+
+# -- the gates: additive selection, and no pairing/token state ------------
+
+def test_the_service_transport_is_additive_and_selectable():
+    assert isinstance(make_transport("service"), ServiceLinkTransport)
+    # The direct Link keeps working: it is what passes live today.
+    assert isinstance(make_transport("real"), RealLinkTransport)
+    assert isinstance(make_transport("mock"), MockLinkTransport)
+
+
+def code_words(source: pathlib.Path) -> set[str]:
+    """Every identifier and non-docstring string literal in the module."""
+    tree = ast.parse(source.read_text())
+    words: set[str] = set()
+    docstrings: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            words.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            words.add(node.attr)
+        elif isinstance(node, ast.alias):
+            words.add(node.name)
+        elif isinstance(node, ast.keyword) and node.arg:
+            words.add(node.arg)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            words.add(node.value)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                             ast.AsyncFunctionDef)):
+            body = getattr(node, "body", [])
+            if (body and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                docstrings.add(body[0].value.value)
+    return words - docstrings
+
+
+def test_the_service_transport_never_touches_pairing_or_token_state():
+    """The socket is the credential: this module must not read pairing state."""
+    forbidden = ("PAIRING_FILE", "IDENTITY_FILE", "pairing.json", "identity.json",
+                 "access_token", "refresh_token", "sdk_token", "load_json",
+                 "musegadget.identity", "RealLinkTransport")
+    words = code_words(pathlib.Path(service_link_module.__file__))
+    found = sorted({word for word in words
+                    for name in forbidden if name.lower() in word.lower()})
+    assert not found, (
+        "the service transport must not read pairing or token state, but its "
+        f"code mentions {found}")

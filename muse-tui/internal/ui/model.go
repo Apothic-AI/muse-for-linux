@@ -16,7 +16,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -53,7 +52,9 @@ type Model struct {
 
 	viewport viewport.Model
 	input    textinput.Model
-	spinner  spinner.Model
+	// motion is the app's one animation schedule. Nothing else may own a
+	// timer; components ask it for a signal and render the frame it returns.
+	motion   Motion
 	width    int
 	height   int
 	err      string
@@ -74,6 +75,12 @@ type Model struct {
 	layout    Layout
 	collapsed bool
 	panel     string
+
+	// surfaces is the replica's other panels (Feed, Ideas, Goals, Library,
+	// Devices, Spaces, Settings). It owns which one is open and what it can read;
+	// the shell owns the frame around it. It is a pointer because Model is copied
+	// by value on every update and a surface's read state must survive the copy.
+	surfaces *Surfaces
 
 	// unseenFeed is the Feed rail dot. The Feed surface belongs to another
 	// bead; until it publishes a seen/unseen count this stays false rather
@@ -132,9 +139,11 @@ type writeConfirmMsg struct{ plan writePlan }
 // permissionMsg is an agent request that needs the user's decision.
 type permissionMsg struct{ req acp.Request }
 
-// turnTickMsg advances the waiting-state clock: elapsed time, the approval
-// countdown. It is scheduled only while something is waiting.
-type turnTickMsg struct{}
+// turnTickMsg advances the waiting state: the elapsed clock, the approval
+// countdown, and the pulse. It is the motion engine's tick under the name the
+// conversation has always used for its one-second clock, so there is exactly one
+// schedule rather than a clock beside an animation.
+type turnTickMsg = motionTickMsg
 
 // questionMsg is the typed seam for a question card. ACP has no question
 // primitive and muse-core does not send one, so nothing in the live path
@@ -198,9 +207,6 @@ func New(client *acp.Client, start Start) Model {
 	ti.CharLimit = 4000
 	ti.Width = 80
 
-	sp := spinner.New()
-	sp.Spinner = spinner.Dot
-
 	lay := ComputeLayout(FullFrom)
 	vp := viewport.New(lay.Conversation, 17)
 	theme := ThemeName(strings.ToLower(strings.TrimSpace(start.Theme)))
@@ -221,8 +227,11 @@ func New(client *acp.Client, start Start) Model {
 		paired: start.Paired, museName: start.MuseName,
 		send:  client.Extension,
 		save:  start.Save,
-		input: ti, spinner: sp, viewport: vp,
-		chats: start.Chats, saveIndex: start.SaveChats,
+		input: ti, viewport: vp,
+		// The motion engine takes the tier this launch resolved, not a second
+		// environment read: an explicit --tier must reach the animation too.
+		motion: NewMotion(tier, ReducedMotionFromEnv()),
+		chats:  start.Chats, saveIndex: start.SaveChats,
 		theme: theme, tokens: NewTokens(tier, p), glyphs: GlyphsFor(tier), layout: lay,
 		panel: "chats", chatStates: map[string]chatState{},
 		expanded: map[string]bool{}, artifactSeen: map[string]bool{},
@@ -234,6 +243,15 @@ func New(client *acp.Client, start Start) Model {
 		m.cancelTurn = func() error { return client.Cancel(start.SessionID) }
 	}
 	m.messages = startLines(start, m.tokens, m.glyphs)
+	m.surfaces = NewSurfaces(lay.Conversation, 20, m.surfaceFacts(), m.sender())
+	if client != nil {
+		// The core's diagnostics live in the ACP client's bounded ring; the
+		// Settings panel reads them on demand rather than being handed a copy
+		// that would go stale.
+		m.surfaces.SetDiagnostics(func() ([]string, string) {
+			return client.StderrTail(6), client.StderrNote()
+		})
+	}
 	return m
 }
 
@@ -297,9 +315,11 @@ func restoredLines(history []acp.Update, t Tokens, g Glyphs) []string {
 	return lines
 }
 
-// Init starts the spinner, the ACP update pump, and the agent-request pump.
+// Init starts the ACP update pump and the agent-request pump. It starts no
+// animation timer: an idle app has nothing to animate, and the engine schedules
+// its first tick when a wait actually begins.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.spinner.Tick, m.waitUpdate, m.waitRequest)
+	return tea.Batch(m.waitUpdate, m.waitRequest)
 }
 
 func (m Model) waitUpdate() tea.Msg {
@@ -308,7 +328,10 @@ func (m Model) waitUpdate() tea.Msg {
 	}
 	u, ok := <-m.client.Updates()
 	if !ok {
-		return nil
+		// The core's stdout ended. The pump is not re-armed: the protocol channel
+		// is gone, and the error carries the child's own last words rather than
+		// pretending the conversation simply stopped.
+		return errMsg{err: m.client.ExitError()}
 	}
 	return updateMsg{u: u}
 }
@@ -335,6 +358,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.resize()
 	case tea.KeyMsg:
+		// The surfaces own the rail keys and Esc while one is open. They are
+		// tried before the shell so a surface can close itself without the
+		// composer or a menu swallowing the key.
+		if handled, cmd := m.handleSurfaceKey(msg); handled {
+			return m, cmd
+		}
+		if m.surfacesOpen() {
+			// A surface holds the pane the composer is drawn in, so typed text has
+			// no visible place to go: keys are not fed to a hidden input. Ctrl+C
+			// still quits and the rail keys above still navigate.
+			if msg.Type == tea.KeyCtrlC {
+				m.quitting = true
+				return m, tea.Quit
+			}
+			return m, nil
+		}
 		if handled, cmd := m.handleShellKey(shellKeyOf(msg)); handled {
 			return m, cmd
 		}
@@ -387,6 +426,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.messages = append(m.messages, m.userSay(text))
 			m.working = true
+			m.motion = m.motion.With(SignalPulse, SignalClock)
 			m.turnStart = m.nowFunc()
 			m.turnStopReason = ""
 			m.step = ""
@@ -435,12 +475,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.waitRequest, m.tickCmd())
 	case turnTickMsg:
 		if !m.busy() {
+			m.motion = m.motion.Stop()
 			return m, nil
 		}
+		m.motion = m.motion.With(SignalPulse, SignalClock)
+		frameBefore := m.motion.Frame(SignalPulse)
+		secondsBefore := int(m.motion.Elapsed() / time.Second)
+		m.motion = m.motion.Tick(m.nowFunc())
 		if m.permission != nil && !m.nowFunc().Before(m.permission.deadline) {
 			return m, m.expirePermission()
 		}
-		m.render()
+		// Repaint only when the frame or the clock second actually changed: the
+		// tick is 100 ms, but nothing visible moves more often than its cadence.
+		if m.motion.Frame(SignalPulse) != frameBefore || int(m.motion.Elapsed()/time.Second) != secondsBefore {
+			m.render()
+		}
 		return m, m.tickCmd()
 	case questionMsg:
 		m.showQuestion(msg)
@@ -469,6 +518,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.messages = append(m.messages, m.dim("sending queued message - next turn"))
 			m.messages = append(m.messages, m.userSay(next))
 			m.working = true
+			m.motion = m.motion.With(SignalPulse, SignalClock)
 			m.turnStart = m.nowFunc()
 			m.turnStopReason = ""
 			m.input.Placeholder = workingHint
@@ -482,6 +532,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case newSessionMsg:
 		m.sessionID = msg.sessionID
+		if m.surfaces != nil {
+			m.surfaces.SetFacts(m.surfaceFacts())
+		}
 		// Record the mint immediately: a chat the index does not know cannot
 		// be listed later, and a fresh chat is the first one most runs ever
 		// record. The blank title reads "New chat" until it is renamed.
@@ -525,25 +578,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.messages = append(m.messages, m.styles.warn.Render(m.glyphs.Text(GlyphAttention)+" file.write needs confirmation")+"  "+overwriteQuestion(plan))
 		m.render()
 		return m, nil
+	case devicesMsg:
+		// The Devices panel asked for a live read; the panel keeps the last good
+		// values if this one failed and states why.
+		if m.surfaces != nil {
+			m.surfaces.Apply(msg)
+		}
+		return m, nil
 	case statusMsg:
 		m.messages = append(m.messages, m.dim(msg.text))
 		m.render()
 		return m, nil
 	case errMsg:
 		m.err = msg.err.Error()
+		// The transcript keeps it: a status line is one row and clips, while a
+		// wrapped cause sentence in the scrollback is what makes a failure
+		// diagnosable. The label keeps it from reading as something Muse said.
+		m.messages = append(m.messages, failureStyle.Render("✗ error: "+m.err))
 		m.working = false
+		m.motion = m.motion.Settled()
 		m.render()
 		return m, nil
-	case spinner.TickMsg:
-		// The spinner ticks only while something is waiting: an idle app must
-		// not wake the CPU ten times a second for a glyph nobody can see.
-		if !m.busy() {
-			return m, nil
-		}
-		var cmd tea.Cmd
-		m.spinner, cmd = m.spinner.Update(msg)
-		cmds = append(cmds, cmd)
 	}
+
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	cmds = append(cmds, cmd)
@@ -599,6 +656,7 @@ func (m Model) runSlash(text string) tea.Cmd {
 /info             device.info — musegadget identity and pairing state
 /doctor           device.doctor — setup checks and troubleshooting
 /history          newest events for this chat (≤ 50)
+/logs             the core's own stderr tail — diagnostics, not Muse
 /run <cmd>        system.run — run a shell command here
 /read <p> [off] [lim] file.read — page a file in ≤64 KiB chunks, decoded
 /write <p> <txt>  file.write — asks before replacing an existing file, then shows sha256
@@ -618,6 +676,13 @@ func (m Model) runSlash(text string) tea.Cmd {
 		return m.extRender(deviceInfoMethod, nil, "info", cliRender("info"))
 	case "doctor":
 		return m.extRender(deviceDoctorMethod, nil, "doctor", cliRender("doctor"))
+	case "logs":
+		return func() tea.Msg {
+			return extResultMsg{
+				title: "core stderr · diagnostics, not Muse",
+				body:  m.stderrReport(),
+			}
+		}
 	case "history":
 		return m.ext("_ai.apothic/muse/link/history",
 			map[string]any{"session_id": m.sessionID}, "history")

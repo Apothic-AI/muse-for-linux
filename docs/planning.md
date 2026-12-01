@@ -151,21 +151,27 @@ same experience rebuilt for a terminal, driven by muse-core over ACP
 and Link. Anything the app does that the Link channel cannot yet do is
 a named gap in this doc, not a silent omission.
 
-## 7. Open work (as of Dec 1, 02:17 EST)
+## 7. Open work (as of Dec 1, 09:10 EST)
 
-In priority order. The real-mode fix comes first; the wizard second.
+**Real mode works end to end.** `MUSE_LINK_TRANSPORT=real` with a built
+binary produced three live Muse replies through ACP on Dec 1, the first
+quoted here: session `3e5fd22f`, stopReason `end_turn`, reply "Hello back,
+Tom — got you loud and clear from the built binary." The three beads that
+got there are closed with their pins: .22 (follow-before-send), .24
+(stream-failure classification) and .67 (assemble replies from
+`payload.text` deltas — the one nobody predicted, found by running the
+live check rather than trusting a green suite).
 
-1. **Real `ask()` fresh-chat handling (muse-core).** `ask()` subscribes
-   before sending; subscribe to a chat Muse has not seen returns HTTP
-   404, which is recorded as a fake "subscription ended" reply.
-   Follow the SDK's `service.py send_and_wait` pattern: start the
-   follower, on 404 mark fresh, send the message (which creates the
-   chat), then re-subscribe. Verify with a real headless TUI run:
-   `MUSE_LINK_TRANSPORT=real go run . --headless`.
-2. **Identity API drift (muse-core, patched uncommitted).**
-   `link.py` called `Identity.load_or_create()`; the SDK exposes
-   module-level `load_or_create()`. Patch is in the working copy —
-   land it with tests, do not lose it.
+1. **Real `ask()` fresh-chat handling (muse-core) — DONE (.22).** The 404
+   is no longer reported as Muse's reply: subscribe with `opened`, treat a
+   404 on a fresh chat as expected, send (which creates the chat),
+   re-subscribe. Two later runs also proved the reply assembly (.67):
+   Muse's text arrives as `payload.text` fragments on `delta.text_append`,
+   one fragment per event, completed by `delta.message_done`.
+2. **Identity API drift (muse-core) — DONE (.22).** The module-level
+   `load_or_create()` patch is landed with a test that resolves the
+   construction path against a stubbed SDK, so a rename fails a test
+   rather than a live run.
 3. **`websockets` dependency — still needed for the direct-Link path.**
    Missing from `~/.venvs/muse-core` (installed 17.4 by hand Dec 1). It
    is declared by swarm-erj.23 because the real transport Tom is using
@@ -187,10 +193,11 @@ In priority order. The real-mode fix comes first; the wizard second.
    on every rotation, so the ACL dies exactly when it matters) and two
    Link sessions (replies do not name their message). Full reasoning:
    [docs/design/provisioning.md](design/provisioning.md) 3.
-5. **256 KiB subscribe event.** The SDK subscribe stream raised
-   `ValueError: Muse chat event exceeds 256 KiB` after a live reply
-   arrived. Check whether the pump handles that without losing the
-   reply.
+5. **256 KiB subscribe event — DONE (.24).** Classification was decided
+   from the SDK code: an oversized event is terminal, so it is recorded on
+   the subscription and in `status().detail` while every event already
+   received is kept, and no path appends a synthetic reply. Recoverable
+   transport errors reconnect with bounded attempts.
 6. **swarm-erj.17 — closed Dec 1.** `cryptography` was missing from
    `~/.venvs/muse-core`, so SDK parts ran against a labelled stand-in.
    Installed 50.0.2; seam now reports executor/fileops/description all

@@ -43,6 +43,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any
 
+from .config import deprecated
+
 REAL = "real"
 STAND_IN = "stand-in"
 
@@ -60,18 +62,49 @@ class SeamMismatch(RuntimeError):
     """A branch claim disagrees with what is actually loaded."""
 
 
-def source_path() -> str:
-    """Where the musegadget package is expected (its clone's ``src`` dir)."""
-    return os.environ.get(
-        "MUSE_GADGET_SDK_SRC",
-        os.path.expanduser("~/Code/muse-gadget-sdk/linux/src"),
-    )
+def source_path(explicit: str | os.PathLike[str] | None = None) -> str:
+    """Where the musegadget package is expected (its clone's ``src`` dir).
+
+    ``--sdk-src`` wins when given. Otherwise the deprecated
+    ``MUSE_GADGET_SDK_SRC`` still works (with one stderr warning from
+    :func:`muse_core.config.deprecated`), then a developer checkout.
+    """
+    if explicit:
+        return os.path.expanduser(str(explicit))
+    return deprecated("MUSE_GADGET_SDK_SRC") or os.path.expanduser(
+        "~/Code/muse-gadget-sdk/linux/src")
 
 
-def _add_source_to_path() -> str:
-    src = source_path()
+#: Source paths this process put on ``sys.path`` itself. An explicit --sdk-src
+#: must be able to take them back out, or a stale checkout would satisfy the
+#: import while the flag appeared to be honoured.
+_inserted: list[str] = []
+
+
+def _forget_sdk_modules() -> None:
+    """Drop ``musegadget`` from the import cache so a new path can be tried."""
+    for name in [m for m in sys.modules
+                 if m == "musegadget" or m.startswith("musegadget.")]:
+        del sys.modules[name]
+
+
+def _add_source_to_path(explicit: str | os.PathLike[str] | None = None) -> str:
+    src = source_path(explicit)
+    if explicit:
+        # An explicit source is authoritative: forget every SDK module already
+        # imported and every path this process added, so a tree that cannot
+        # satisfy the import degrades to a labelled stand-in instead of quietly
+        # falling back to a different checkout.
+        _forget_sdk_modules()
+        for added in list(_inserted):
+            try:
+                sys.path.remove(added)
+            except ValueError:
+                pass
+            _inserted.remove(added)
     if src not in sys.path and os.path.isdir(os.path.join(src, "musegadget")):
         sys.path.insert(0, src)
+        _inserted.append(src)
     return src
 
 
@@ -209,7 +242,7 @@ def _real_executor() -> Any:
 
 def load(src: str | None = None) -> Sdk:
     """Resolve the three SDK parts once, recording each branch it took."""
-    src = src or _add_source_to_path()
+    src = _add_source_to_path(src)
     resolved: dict[str, Part] = {}
     for name in PART_NAMES:
         try:
@@ -230,3 +263,16 @@ def load(src: str | None = None) -> Sdk:
 
 #: The resolution every part of muse-core consults. Tests replace this name.
 ACTIVE = load()
+
+
+def reload(src: str | os.PathLike[str] | None = None) -> Sdk:
+    """Re-resolve the seam from ``src`` (the ``--sdk-src`` flag) into ACTIVE.
+
+    The seam resolves at import, before a command line exists, so a process
+    handed ``--sdk-src`` calls this once after parsing; tests call it to put
+    the seam back. ``src`` is explicit here - it is never read from the
+    environment, which is what makes the flag win.
+    """
+    global ACTIVE
+    ACTIVE = load(src)
+    return ACTIVE

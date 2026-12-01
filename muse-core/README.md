@@ -38,15 +38,18 @@ reached through the Muse gadget SDK's Link channel — the technique from
 
 ## 🎭 Transports
 
-| | Mock (default) | Real |
-| --- | --- | --- |
-| Env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=real` |
-| Pairing / token | None — in-memory, no Bluetooth | Paired gadget required: `musegadget pair` in the Muse phone app, with an SDK token |
-| Use for | Development and tests — the ACP handshake and prompt loop work end to end, mock replies labelled as mock | Live Muse |
+| | Mock (default) | Real (direct) | Service (additive) |
+| --- | --- | --- | --- |
+| Env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=real` | `MUSE_LINK_TRANSPORT=service` |
+| Pairing / token | None — in-memory, no Bluetooth | Paired gadget required: `musegadget pair` in the Muse phone app, with an SDK token | None — the running `musegadget` service holds the session and refreshes the token; muse-core reads no pairing or token state |
+| Use for | Development and tests — the ACP handshake and prompt loop work end to end, mock replies labelled as mock | Live Muse, owning the Link session itself | Live Muse through the service socket `/run/musegadget/musegadget.sock` (design: `docs/design/provisioning.md` §3). Gap: `exists`, voice notes and a history backlog are not on the socket yet (`swarm-erj.46`); `link/status` says so. |
 
 muse-core never asks for, stores, or prints a token — pairing is Tom's
 step, done with the official installer/CLI. Without a `pairing.json`, the
 real transport fails fast with `LinkNotPaired` and tells you how to pair.
+The service transport never reads that file at all: the service is the only
+owner of pairing and token state, so the app's credential is a socket
+connection.
 
 ## 🧩 Muse features exposed
 
@@ -182,9 +185,14 @@ SDK); muse-core enforces the same limit with a semaphore.
 ## 🚀 Run
 
 ```sh
-./run.sh            # mock transport (default), ACP over stdio
-MUSE_LINK_TRANSPORT=real ./run.sh
+./run.sh                     # real Link (the default), ACP over stdio
+./run.sh --transport mock    # deterministic mock Link, no pairing
+./run.sh --version           # name, version and protocol, then exit
 ```
+
+Configuration is the command line: `--transport`, `--state-dir`, `--sdk-src` and
+`--endpoint` (see `src/muse_core/config.py`). The old `MUSE_*` variables still
+work as a deprecated fallback and warn once on stderr.
 
 `run.sh` adds `~/Code/acp-python/src` to `PYTHONPATH` if the `acp` package
 is not already importable (the official ACP Python SDK, 0.8.1, cloned at
@@ -192,7 +200,7 @@ is not already importable (the official ACP Python SDK, 0.8.1, cloned at
 
 ### Real mode also needs the gadget SDK
 
-Mock mode needs neither of these; `MUSE_LINK_TRANSPORT=real` needs both.
+Mock mode needs neither of these; real mode (the default) needs both.
 
 - **The SDK clone.** `musegadget` is imported from
   `~/Code/muse-gadget-sdk/linux/src` (override with `MUSE_GADGET_SDK_SRC`);

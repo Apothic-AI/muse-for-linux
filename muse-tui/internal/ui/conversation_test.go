@@ -84,10 +84,19 @@ func TestGoldenStatusLines(t *testing.T) {
 	thinking.step = "read_file"
 	thinking.stepIndex, thinking.stepTotal = 2, 3
 	thinking.queued = []string{"next"}
-	// bubbles' Dot frames carry a trailing space, so the separator shows as two
-	// spaces between the frame and the word.
-	if got := trimmed(plain(thinking.statusStyled())); got != "⣾  ● working · thinking... 12s · read_file · step 2/3 · 1 queued" {
-		t.Fatalf("thinking status = %q", got)
+	// The marker is the motion engine's pulse at frame 0, not a stock spinner:
+	// ASCII dots where the tier is mono (as it is under `go test`, whose stdout
+	// is not a terminal), and the design system's dots on a colour tier. The
+	// state's own glyph is not repeated beside the pulse.
+	if got := trimmed(plain(thinking.statusStyled())); got != "o . . working · thinking... 12s · read_file · step 2/3 · 1 queued" {
+		t.Fatalf("thinking status (mono) = %q", got)
+	}
+	thinking.motion = NewMotion(Tier256, false)
+	thinking.tokens = NewTokens(Tier256, Dark)
+	thinking.glyphs = GlyphsFor(Tier256)
+	thinking.styles = stylesForTokens(thinking.tokens)
+	if got := trimmed(plain(thinking.statusStyled())); got != "● ○ ○ working · thinking... 12s · read_file · step 2/3 · 1 queued" {
+		t.Fatalf("thinking status (256) = %q", got)
 	}
 
 	waiting := convModel(t, true)

@@ -61,14 +61,11 @@ func (m Model) nowFunc() time.Time {
 // busy reports whether something is waiting on the agent.
 func (m Model) busy() bool { return m.working || m.permission != nil }
 
-// tickCmd schedules the next second of the waiting state, and nothing at all
-// when nothing is waiting.
-func (m Model) tickCmd() tea.Cmd {
-	if !m.busy() {
-		return nil
-	}
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return turnTickMsg{} })
-}
+// tickCmd asks the motion engine for the next tick, and gets nothing at all
+// when nothing is waiting. It is the only scheduling call the conversation
+// makes: the engine owns the cadence, including the one-second clock this used
+// to start itself.
+func (m Model) tickCmd() tea.Cmd { return m.motionFor().Next() }
 
 // humanDuration renders an elapsed time as seconds, or minutes and seconds once
 // it is long enough to need them.
@@ -128,15 +125,33 @@ func (m Model) statusText() string {
 	return s.RenderWith(m.tokens, m.glyphs, detail)
 }
 
-// statusStyled is the status line with the spinner prepended where the tier can
-// animate it. The elapsed seconds in the detail are the change that matters;
-// the spinner is decoration on top of a line that is never blank.
-func (m Model) statusStyled() string {
-	line := m.statusText()
-	if m.working && m.permission == nil && m.tokens.Tier().HasColour() {
-		line = m.spinner.View() + " " + line
+// statusWords is the state's word plus its detail, with no marker: on the
+// working line the motion engine's pulse is the marker, and drawing the state's
+// own glyph beside it would say the same thing twice.
+func (m Model) statusWords() string {
+	s, detail := m.statusState()
+	if detail == "" {
+		return s.Text
 	}
-	return line
+	return s.Text + " " + m.sep() + " " + detail
+}
+
+// statusStyled is the status line with the motion engine's pulse in front of it
+// while the agent works. The elapsed seconds in the detail are the change that
+// matters; the pulse is decoration on a line that is never blank.
+func (m Model) statusStyled() string {
+	switch {
+	case m.permission != nil:
+		return m.styles.warn.Render(m.statusText())
+	case m.working:
+		return m.motion.Pulse(m.glyphsFor()) + " " + m.styles.muted.Render(m.statusWords())
+	case m.err != "":
+		return m.styles.err.Render(m.statusText())
+	case m.turnStopReason == "cancelled":
+		return m.styles.warn.Render(m.statusText())
+	default:
+		return m.styles.muted.Render(m.statusText())
+	}
 }
 
 // styledRow places right at the end of a w-column row, left at the start, using
