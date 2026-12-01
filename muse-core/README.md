@@ -58,11 +58,110 @@ real transport fails fast with `LinkNotPaired` and tells you how to pair.
 | `_ai.apothic/muse/device/file_read` | `fileops.read` — 64 KiB chunks, `data_b64` |
 | `_ai.apothic/muse/device/file_write` | `fileops.write` — 64 KiB chunks, partial + sha256 finalise |
 | `_ai.apothic/muse/device/health` | `executor.device_health` — uptime, load, memory, disk, temp |
+| `_ai.apothic/muse/device/guide` | muse-core's own guide (`identity.GUIDE`), also registered as the Link's `device.guide` command |
 | `_ai.apothic/muse/device/info` | `musegadget info` — identity, pairing state |
 | `_ai.apothic/muse/device/doctor` | `musegadget doctor` — setup checks |
 | `_ai.apothic/muse/device/pair` | `musegadget pair` — opens the BLE setup window |
 | `_ai.apothic/muse/device/unpair` | `musegadget unpair` — forgets the pairing |
 | `_ai.apothic/muse/device/run` | `musegadget run` — how to serve commands (daemon, not a call) |
+
+#### The `device.*` reply envelope — one schema regardless of SDK import
+
+Every `device.*` extension answers with the same four keys, whether the
+`musegadget` package is importable (the SDK branch) or not (the local
+fallback):
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `ok` | bool | the command succeeded |
+| `method` | string | the SDK-style command name, e.g. `device.file_read` |
+| `payload` | object | the command's own fields; always an object, `{}` on failure |
+| `error` | string or null | why it failed; `null` on success |
+
+The payload's fields are repeated at the top level, together with the older
+per-method keys (`has_more`, `final`, `sha256` for `file.read`/`file.write`;
+`stdout`, `exit_code` for `system.run`), because today's clients read them
+there. That flat layer is compatibility scaffolding: it is removed once the TUI
+tranche against this schema lands.
+
+`device.health` — no params
+
+```json
+{"ok": true, "method": "device.health", "error": null,
+ "payload": {"version": "muse-core/0.1.0", "hostname": "vici", "uptime_s": 428915,
+             "load": [2.29, 3.13, 3.68],
+             "memory_mb": {"total": 31723, "available": 10611},
+             "disk_gb": {"total": 963.3, "free": 172.4}, "temperature_c": 86.0}}
+```
+flat: every payload field (`version`, `hostname`, `uptime_s`, `load`, `memory_mb`, `disk_gb`, `temperature_c`).
+
+`device.system_run` — `{"command": "uname -r"}`
+
+```json
+{"ok": true, "method": "device.system_run", "error": null,
+ "payload": {"stdout": "6.16.3\n", "stderr": "", "exit_code": 0,
+             "timed_out": false, "truncated": false, "duration_ms": 6}}
+```
+flat: `stdout`, `stderr`, `exit_code`, `timed_out`, `truncated`, `duration_ms`.
+
+`device.file_read` — `{"path": "/etc/hostname"}`
+
+```json
+{"ok": true, "method": "device.file_read", "error": null,
+ "payload": {"path": "/etc/hostname", "size": 5, "offset": 0,
+             "next_offset": 5, "eof": true, "data_b64": "dmljaQo="}}
+```
+flat: the payload fields plus `has_more: false`, `final: true`, `sha256: null`
+(a read does not digest the file).
+
+`device.file_write` — `{"path": "/tmp/note.txt", "offset": 0, "data_b64": "YWJj", "final": true}`
+
+```json
+{"ok": true, "method": "device.file_write", "error": null,
+ "payload": {"path": "/tmp/note.txt", "size": 3,
+             "sha256": "ba7816bf…", "complete": true}}
+```
+flat: the payload fields plus `has_more: false`, `final: true`. A non-final
+chunk's payload is `{"path", "received", "complete": false}` with
+`has_more: true`, `final: false`, `sha256: null`.
+
+`device.info` — no params
+
+```json
+{"ok": true, "method": "device.info", "error": null,
+ "payload": {"exit_code": 0, "stdout": "node_id: …\n", "stderr": ""}}
+```
+flat: `exit_code`, `stdout`, `stderr`.
+
+`device.doctor` — no params
+
+```json
+{"ok": true, "method": "device.doctor", "error": null,
+ "payload": {"exit_code": 0, "stdout": "all checks passed\n", "stderr": ""}}
+```
+flat: `exit_code`, `stdout`, `stderr`.
+
+`device.run` — no params
+
+```json
+{"ok": true, "method": "device.run", "error": null,
+ "payload": {"running": false,
+             "how_to": "musegadget run   (or: sudo systemctl start musegadget)",
+             "note": "The service stays connected to Muse and serves system.run / file.read / file.write / device.health."}}
+```
+flat: `running`, `how_to`, `note`.
+
+`device.guide` — no params
+
+```json
+{"ok": true, "method": "device.guide", "error": null,
+ "payload": {"format": "markdown", "guide": "# Apothic Muse Core\n\n…"}}
+```
+flat: `format`, `guide`. The same guide is attached to `link.register` as
+`commands_v2["device.guide"]`, so Muse can fetch it from either side.
+
+A failure keeps the same four keys and an empty payload, e.g.
+`{"ok": false, "method": "device.file_read", "payload": {}, "error": "[Errno 2] No such file or directory: '/nope'"}`.
 
 ### Device → Muse — Link chat primitives (`LinkSession`)
 

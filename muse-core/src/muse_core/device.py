@@ -41,6 +41,73 @@ class DeviceError(Exception):
     """A device command failed (bad params, missing file, ...)."""
 
 
+#: Keys every device.* extension reply carries, whichever branch ran.
+ENVELOPE_KEYS = ("ok", "method", "payload", "error")
+
+
+def _compat(method: str, payload: dict) -> dict:
+    """The extra flat keys today's ACP clients read from a reply.
+
+    Computed from the payload, so the SDK branch and the local fallback answer
+    with the same keys. Removed once the TUI tranche against the normalised
+    shape lands (the follow-up bead filed with swarm-erj.10).
+    """
+    if method == "device.file_read":
+        eof = bool(payload.get("eof", True))
+        return {"has_more": not eof, "final": eof,
+                "sha256": payload.get("sha256")}
+    if method == "device.file_write":
+        complete = bool(payload.get("complete", False))
+        return {"has_more": not complete, "final": complete,
+                "sha256": payload.get("sha256")}
+    if method == "device.system_run":
+        return {"stdout": payload.get("stdout", ""),
+                "exit_code": payload.get("exit_code")}
+    return {}
+
+
+def envelope(method: str, result: dict | None = None, *,
+             error: str | None = None) -> dict:
+    """One schema for every device.* extension reply.
+
+    ``{"ok": bool, "method": str, "payload": dict, "error": str | None}``
+
+    ``ok``       the command succeeded;
+    ``method``   the SDK-style command name, e.g. ``device.file_read``;
+    ``payload``  the command's own fields, always an object (empty on
+                 failure), the same shape whichever branch ran;
+    ``error``    a human-readable failure string, or None.
+
+    The SDK branch already answers ``{"ok", "payload" | "error"}`` and the
+    local fallback answers a flat dict, so both are normalised here — in one
+    wrapper, not by repeating dict literals per branch — and the local
+    fallback emits exactly the SDK's key set.
+
+    The payload's fields are also hoisted to the top level, plus the per-method
+    keys in :func:`_compat`, because today's clients read them there. That
+    hoist is compatibility scaffolding and goes away with the flat keys.
+    """
+    result = dict(result or {})
+    if "payload" in result:  # SDK executor envelope: {"ok", "payload"|"error"}
+        payload = dict(result.get("payload") or {})
+    else:                    # local fallback: a flat dict of the fields
+        payload = {k: v for k, v in result.items() if k not in ENVELOPE_KEYS}
+    ok = bool(result.get("ok", True))
+    failure = result.get("error")
+    if error is not None:
+        ok, failure = False, error
+    reply = {
+        "ok": ok,
+        "method": method,
+        "payload": payload,
+        "error": None if ok else str(failure or f"{method} failed"),
+    }
+    # Compatibility hoist: payload fields flat, then the older per-method keys.
+    reply.update(payload)
+    reply.update(_compat(method, payload))
+    return reply
+
+
 def _gadget_src() -> str:
     return os.environ.get(
         "MUSE_GADGET_SDK_SRC",
@@ -101,9 +168,11 @@ class DeviceCommands:
                 proc.kill()
                 stdout, stderr = await proc.communicate()
                 timed_out = True
+            # Same key set as Executor.system_run in the SDK.
             return {"ok": not timed_out and proc.returncode == 0,
                     "stdout": _clip(stdout), "stderr": _clip(stderr),
                     "exit_code": proc.returncode, "timed_out": timed_out,
+                    "truncated": len(stdout) > 65536 or len(stderr) > 65536,
                     "duration_ms": int((time.monotonic() - started) * 1000)}
 
     async def file_read(self, path: str, offset: int = 0,
@@ -244,7 +313,12 @@ def _local_file_write(path, offset, raw, final, sha256, create_parents, overwrit
 
 
 def _local_device_health() -> dict:
-    health: dict = {"hostname": socket.gethostname()}
+    # ``version`` mirrors Executor.device_health's key: the SDK branch reports
+    # musegadget's version, so the local fallback reports muse-core's.
+    from . import __version__
+
+    health: dict = {"version": f"muse-core/{__version__}",
+                    "hostname": socket.gethostname()}
     try:
         health["uptime_s"] = int(float(open("/proc/uptime").read().split()[0]))
     except OSError:

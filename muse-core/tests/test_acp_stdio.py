@@ -6,24 +6,47 @@ Spawns `python3 -m muse_core` (mock transport), then:
 and asserts a streamed reply plus a UUID session id. Prints the transcript
 so a human can see exactly what happened.
 
-Usage: python3 tests/test_acp_stdio.py
+Usage: python3 tests/test_acp_stdio.py   (also collected by pytest as
+``test_acp_stdio``, which asserts the same exit code)
 Exit code 0 = pass.
 """
 
 import json
+import os
 import subprocess
 import sys
 import uuid
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
-ACP_SRC = Path.home() / "Code" / "acp-python" / "src"
+
+
+def _pythonpath() -> str:
+    """``ROOT/src``, plus a local ACP checkout only if this interpreter lacks it.
+
+    The child is this interpreter (``sys.executable``), so whether ``acp``
+    imports here is what matters — no absolute path from someone's machine is
+    baked in, and a checkout that does not exist is simply not used.
+    """
+    parts = [str(ROOT / "src")]
+    try:
+        import acp  # noqa: F401
+    except ImportError:
+        legacy = Path.home() / "Code" / "acp-python" / "src"
+        if legacy.is_dir():
+            parts.append(str(legacy))
+    inherited = os.environ.get("PYTHONPATH")
+    if inherited:
+        parts.append(inherited)
+    return os.pathsep.join(parts)
 
 
 def main() -> int:
-    env = dict(**__import__("os").environ)
+    env = dict(os.environ)
     env["MUSE_LINK_TRANSPORT"] = "mock"
-    env["PYTHONPATH"] = f"{ROOT}/src:{ACP_SRC}:{env.get('PYTHONPATH', '')}"
+    env["PYTHONPATH"] = _pythonpath()
     proc = subprocess.Popen(
         [sys.executable, "-m", "muse_core"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -118,6 +141,12 @@ def main() -> int:
         if err.strip():
             print("--- muse-core stderr ---", file=sys.stderr)
             print(err, file=sys.stderr)
+
+
+@pytest.mark.slow
+def test_acp_stdio():
+    """The headless stdio e2e, collected instead of only run by hand."""
+    assert main() == 0
 
 
 if __name__ == "__main__":
