@@ -7,12 +7,13 @@
 gadget; muse-core is an ACP agent host, so it registers its own identity and
 serves its own guide.
 
-The SDK's ``DeviceDescription`` is used when ``musegadget.link_client``
-imports (it validates the fields and builds ``register_params``). Under
-``~/.venvs/muse-core`` it does not — ``link_client`` needs ``cryptography`` —
-so :class:`MuseDeviceDescription` mirrors the same fields and the same
-``link.register`` payload, exactly as ``device.DeviceCommands`` falls back
-locally. Both classes expose ``register_params()``, so callers do not branch.
+The SDK's ``DeviceDescription`` is used when the ``description`` part of
+:mod:`muse_core.sdk` resolved to the real package (it validates the fields
+and builds ``register_params``). Where it did not, that seam says so and
+names the exact failing import; :class:`MuseDeviceDescription` then mirrors
+the same fields and the same ``link.register`` payload, exactly as
+``device.DeviceCommands`` falls back locally. Both classes expose
+``register_params()``, so callers do not branch.
 
 Honesty rule: a field this host cannot know is left empty rather than
 invented. In mock mode there is no pairing identity, so ``node_id`` and
@@ -22,10 +23,10 @@ invented. In mock mode there is no pairing identity, so ``node_id`` and
 
 from __future__ import annotations
 
-import os
 import re
-import sys
 from dataclasses import dataclass
+
+from . import sdk as sdk_seam
 
 DEVICE_FAMILY = "gadget"          # every device built with this SDK (DEVICE.md)
 MODEL_ID = "apothic-muse-core"    # our own prefix: muse-* and esp-link are Muse's
@@ -84,17 +85,8 @@ asks for, stores or prints an SDK token.
 
 
 def _sdk_description_class():
-    """The SDK's ``DeviceDescription``, or None when it cannot be imported."""
-    src = os.environ.get(
-        "MUSE_GADGET_SDK_SRC",
-        os.path.expanduser("~/Code/muse-gadget-sdk/linux/src"))
-    if src not in sys.path and os.path.isdir(os.path.join(src, "musegadget")):
-        sys.path.insert(0, src)
-    try:
-        from musegadget.link_client import DeviceDescription
-        return DeviceDescription
-    except Exception:  # ImportError, or a missing dependency inside it
-        return None
+    """The SDK's ``DeviceDescription``, or None when the seam has a stand-in."""
+    return sdk_seam.ACTIVE.description.impl
 
 
 def check_identity(model_id: str, model_name: str, guide: str | None) -> None:

@@ -28,10 +28,11 @@ import asyncio
 import base64
 import contextlib
 import os
-import sys
 import time
 import uuid
 from dataclasses import dataclass, field
+
+from . import sdk as sdk_seam
 
 MAX_HISTORY_EVENTS = 50  # SDK: history returns at most the newest 50 events
 
@@ -315,23 +316,13 @@ class MockLinkTransport(LinkTransport):
 
 # ---------------------------------------------------------------- real ---
 
-def _gadget_src() -> str:
-    return os.environ.get(
-        "MUSE_GADGET_SDK_SRC",
-        os.path.expanduser("~/Code/muse-gadget-sdk/linux/src"),
-    )
-
-
 def gadget_available() -> bool:
-    """True if the musegadget package can be imported from its clone."""
-    src = _gadget_src()
-    if src not in sys.path and os.path.isdir(os.path.join(src, "musegadget")):
-        sys.path.insert(0, src)
-    try:
-        import musegadget  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    """True if the musegadget package can be imported from its clone.
+
+    Delegates to :mod:`muse_core.sdk`, the one place that answers SDK
+    availability for the device/identity surface as well.
+    """
+    return sdk_seam.available()
 
 
 class RealLinkTransport(LinkTransport):
@@ -367,8 +358,8 @@ class RealLinkTransport(LinkTransport):
         if not gadget_available():
             raise LinkUnavailable(
                 "musegadget package not found at "
-                f"{_gadget_src()}; clone facebookincubator/muse-gadget-sdk "
-                "or set MUSE_GADGET_SDK_SRC"
+                f"{sdk_seam.source_path()}; clone "
+                "facebookincubator/muse-gadget-sdk or set MUSE_GADGET_SDK_SRC"
             )
         from musegadget import config
 

@@ -10,7 +10,10 @@ this machine.
 Where the real ``musegadget`` package is importable its implementation is
 used verbatim (``Executor`` / ``fileops`` / ``device_health``); otherwise a
 local implementation with identical semantics is used, so the mock
-transport still exercises the real rules:
+transport still exercises the real rules. Which branch a process took is
+resolved once, in :mod:`muse_core.sdk`, and :attr:`DeviceCommands.sdk`
+carries that resolution — see its ``reports()`` for the branch and, for a
+stand-in, the exact import that was unavailable:
 
 * ``file.read`` / ``file.write`` work in 64 KiB chunks (``MAX_CHUNK_BYTES``).
   Writes are partial until a ``final`` chunk arrives, then verified against
@@ -30,8 +33,9 @@ import shutil
 import socket
 import stat
 import subprocess
-import sys
 import time
+
+from . import sdk as sdk_seam
 
 MAX_CHUNK_BYTES = 64 * 1024
 MAX_CONCURRENT_COMMANDS = 4
@@ -108,37 +112,24 @@ def envelope(method: str, result: dict | None = None, *,
     return reply
 
 
-def _gadget_src() -> str:
-    return os.environ.get(
-        "MUSE_GADGET_SDK_SRC",
-        os.path.expanduser("~/Code/muse-gadget-sdk/linux/src"),
-    )
-
-
-def _try_import_musegadget():
-    src = _gadget_src()
-    if src not in sys.path and os.path.isdir(os.path.join(src, "musegadget")):
-        sys.path.insert(0, src)
-    try:
-        from musegadget import executor as _executor  # noqa: F401
-        from musegadget import fileops as _fileops  # noqa: F401
-        return _executor, _fileops
-    except ImportError:
-        return None, None
-
-
 class DeviceCommands:
     """The four gadget commands, plus local CLI passthroughs."""
 
     def __init__(self) -> None:
         self._slots = asyncio.Semaphore(MAX_CONCURRENT_COMMANDS)
-        self._executor, self._fileops = _try_import_musegadget()
-        self._sdk = self._executor is not None
+        self._sdk = sdk_seam.ACTIVE
+        self._executor = self._sdk.executor.impl
+        self._fileops = self._sdk.fileops.impl
+
+    @property
+    def sdk(self):
+        """The seam this instance resolved: each part's branch and reason."""
+        return self._sdk
 
     @property
     def uses_sdk(self) -> bool:
-        """True when the real musegadget implementation is in use."""
-        return self._sdk
+        """True when the real musegadget executor is in use."""
+        return self._sdk.executor.branch == sdk_seam.REAL
 
     # -- the four gadget commands ----------------------------------------
     async def system_run(self, command: str, cwd: str | None = None,
@@ -147,10 +138,10 @@ class DeviceCommands:
             raise DeviceError("command is required")
         timeout_s = min((timeout_ms or 30_000) / 1000, 600)
         async with self._slots:
-            if self._sdk:
+            if self._executor is not None:
                 result = await asyncio.to_thread(
                     self._executor.Executor.run,
-                    _sdk_executor(), "system.run",
+                    self._sdk.new_executor(), "system.run",
                     {"command": command, "cwd": cwd or os.path.expanduser("~"),
                      "timeout_ms": timeout_ms}, timeout_ms)
                 return result
@@ -248,22 +239,6 @@ class DeviceCommands:
         return {"ok": proc.returncode == 0, "exit_code": proc.returncode,
                 "stdout": stdout.decode(errors="replace"),
                 "stderr": stderr.decode(errors="replace")}
-
-
-_sdk_executor_instance = None
-
-
-def _sdk_executor():
-    """A musegadget Executor for the current account (SDK path only)."""
-    global _sdk_executor_instance
-    if _sdk_executor_instance is None:
-        from musegadget import commands as gadget_commands
-        from musegadget import config as gadget_config
-        from musegadget.executor import Account, Executor
-        _sdk_executor_instance = Executor(
-            Account.current(),
-            gadget_commands.load(gadget_config.commands_dir()))
-    return _sdk_executor_instance
 
 
 def _local_file_write(path, offset, raw, final, sha256, create_parents, overwrite):
