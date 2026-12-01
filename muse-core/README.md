@@ -42,7 +42,7 @@ reached through the Muse gadget SDK's Link channel — the technique from
 | --- | --- | --- | --- |
 | Env | `MUSE_LINK_TRANSPORT=mock` | `MUSE_LINK_TRANSPORT=service` | `MUSE_LINK_TRANSPORT=real` |
 | Pairing / token | None — in-memory, no Bluetooth | None — the running `musegadget` service holds the session and refreshes the token; muse-core reads no pairing or token state | Paired gadget required, and the account must be able to read the state dir: this path owns the Link session itself |
-| Use for | Development and tests — the ACP handshake and prompt loop work end to end, mock replies labelled as mock | Live Muse through the service socket `/run/musegadget/musegadget.sock` (design: `docs/design/provisioning.md` §3). Gap: `exists`, voice notes and a history backlog are not on the socket yet (`swarm-erj.46`); `link/status` says so. | Live Muse when the service is not the right answer — kept selectable and tested, not the default |
+| Use for | Development and tests — the ACP handshake and prompt loop work end to end, mock replies labelled as mock | Live Muse through the service socket `/run/musegadget/musegadget.sock` (design: `docs/design/provisioning.md` §3). `link/exists` is answered from the service: a probe subscription's `ready` (2xx) or `error` (HTTP 404). Gap: voice notes and a history backlog have no socket op (`swarm-erj.46`); `link/status` says so | Live Muse when the service is not the right answer — kept selectable and tested, not the default |
 
 muse-core never asks for, stores, or prints a token — pairing is Tom's
 step, done with the official installer/CLI. The service transport reads no
