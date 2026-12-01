@@ -1,0 +1,525 @@
+# Provisioning — the app installs what it needs, on first run, by itself
+
+**Bead:** `swarm-erj.26` · **Half:** `muse-tui` (drives everything) + `muse-core` (ships in the artifact)
+**Status:** design, 2026-12-01 · **Companion:** `docs/design/lifecycle.md`
+**Worktree:** `lane/lifecycle-design`, base `cc031f0`
+
+Answers the six numbered questions in `swarm-erj.26` in order, with `file:line` for
+every claim about current behaviour. Anything I could not settle from the code is
+**UNKNOWN** with the experiment that settles it (§8).
+
+> **Mock/live rule.** Everything below about live Link and pairing is a reading of the
+> code and of this machine's installed SDK, at mock-mode evidence level. Nothing here
+> is a hardware result. No lane can pair a gadget, so no lane can produce a real-mode
+> provisioning result; the real half of the acceptance test is **BLOCKED** on the
+> operator (§6).
+
+---
+
+## 0. Decisions in one screen
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | What is provisioned, and where | one app root per XDG category under `muse-for-linux`, all `0700`; artifact in `XDG_DATA_HOME`, mutable state in `XDG_STATE_HOME`, downloads in `XDG_CACHE_HOME`, prefs in `XDG_CONFIG_HOME`, lock/pid in `XDG_RUNTIME_DIR`. Versioned immutable artifacts with a `current`/`previous` symlink pair. |
+| 2 | How the SDK arrives | **not bundled as a whole and never cloned by the user.** The *service* (with the full SDK) is installed by the SDK's own Apache-2.0 installer into `/opt/musegadget` by root; muse-core bundles only the **three stdlib-only modules it actually imports**. `MUSE_GADGET_SDK_SRC` becomes a developer flag. Licence verified: Apache-2.0. |
+| 3 | Token and pairing state | **the app does not own the token, and does not read it.** muse-core talks to the already-running `musegadget` service over its local Unix socket; the service is the single Link session and the sole refresher of the token. A rotated token therefore has no path *into* the app and cannot invalidate it. |
+| 4 | Progress and failure | a resumable journal, seven named steps, one animated state per step, and a written sentence plus a fix action per failure class. No stack traces, no bare exit codes. |
+| 5 | Offline and partial states | six named states, each with a detection, a sentence and a self-repair action. |
+| 6 | Acceptance | `TestCleanEnvProvisionMock` — `env -i`, empty app root, run the TUI, reach a mock conversation with no user-side install step. `TestCleanEnvProvisionReal` is **BLOCKED** on pairing. |
+
+---
+
+## 1. Q1 — What must be provisioned, and where it lives
+
+### 1.1 What exists today
+
+| Thing | Where it is now | Evidence |
+|---|---|---|
+| muse-core source | a git subrepo next to the TUI executable or on `PATH` | `muse-tui/main.go:141-155` |
+| its interpreter | `~/.venvs/muse-core/bin/python` if present, else system `python3` | `muse-core/run.sh:11-12`, `:22-25` |
+| its import path | `PYTHONPATH=src` (plus `~/Code/acp-python/src` in the fallback) | `run.sh:12`, `:15-21`, `:25` |
+| its declared deps | `agent-client-protocol>=0.8.1`, `pydantic>=2` | `muse-core/pyproject.toml:11-14` |
+| deps it *actually* needs | `cryptography`, `websockets` are used by the SDK seam's transitive imports but are **not declared** — installed by hand | `musegadget/linux/pyproject.toml` (`cryptography>=3.3.2`, `websockets>=15`); `muse-core/pyproject.toml:11-14`; `planning.md` §6 item 3 |
+| the SDK | a clone at `~/Code/muse-gadget-sdk/linux/src`, added to `sys.path` at import time | `muse-core/src/muse_core/sdk.py:65-67`, `:105-113` |
+| the SDK service | installed by root into `/opt/musegadget`, unit `/etc/systemd/system/musegadget.service` | `muse-gadget-sdk/linux/install.sh` (`PREFIX`, `VENV`, `UNIT` at the top of the file) |
+| pairing + identity | `/var/lib/musegadget/{pairing,identity}.json`, root-only, and the SDK can be redirected with `MUSEGADGET_STATE_DIR` | `musegadget/config.py:25-30`, `:56`; measured `drwx------ root root /var/lib/musegadget` |
+| the stale copy | `~/.musegadget-state/` (identity 32 B, pairing 1067 B, copied 2026-12-01 02:02) | measured; this is the `MUSEGADGET_STATE_DIR` probe workaround `planning.md` §3 forbids |
+| last-session id | `$XDG_STATE_HOME/muse-tui/last-session` | `muse-tui/internal/session/session.go:52-79` |
+| mock chats | `$XDG_STATE_HOME/muse-core/mock/chats/` | `muse-core/src/muse_core/mockstore.py:53-60` |
+| logs | **none.** The core's stderr is discarded | `muse-tui/internal/acp/client.go:110` (`cmd.Stderr = nil`) |
+
+Four different roots, three different owner conventions, one secret directory root
+cannot read, and no logs. That is the actual starting point.
+
+### 1.2 One app root, per XDG category
+
+XDG separates *data* (installable, backed up) from *state* (mutable, expendable) from
+*cache* (disposable) from *config* (user-edited) for exactly the reasons this app
+needs. "One root" is therefore honoured as **one name, `muse-for-linux`, under each
+XDG base**, each created `0700`:
+
+```
+$XDG_DATA_HOME/muse-for-linux/            default ~/.local/share/muse-for-linux   0700
+├── core/
+│   ├── 0.1.0-9f2a1c33/                   immutable artifact (see §1.3)
+│   │   ├── bin/muse-core                 launcher, absolute interpreter path
+│   │   ├── venv/                         interpreter + agent-client-protocol + pydantic
+│   │   ├── sdk/musegadget/               bundled subset: __init__, executor, fileops
+│   │   ├── LICENSE.muse-gadget-sdk       Apache-2.0 text, verbatim
+│   │   ├── PROVENANCE.json               upstream repo + commit + files copied
+│   │   └── manifest.json                 version, artifact_sha256, core_protocol, sdk_commit
+│   ├── current -> 0.1.0-9f2a1c33
+│   └── previous -> 0.0.9-1b7e44d0
+$XDG_STATE_HOME/muse-for-linux/           default ~/.local/state/muse-for-linux   0700
+├── last-session
+├── mock/chats/<session-id>.json
+├── logs/core-<timestamp>.log             bounded ring, last 5 kept
+└── provision.json                        the resumable journal (§4)
+$XDG_CACHE_HOME/muse-for-linux/           default ~/.cache/muse-for-linux         0700
+└── downloads/<artifact>-<sha8>.tar.zst{,.sha256}
+$XDG_CONFIG_HOME/muse-for-linux/          default ~/.config/muse-for-linux        0700
+└── config.toml                           transport, core path override, theme
+$XDG_RUNTIME_DIR/muse-for-linux/          fallback: <state root>/runtime          0700
+├── tui.lock                              single-instance flock (lifecycle §4.2)
+└── core.pid                              pid + start time + artifact path
+```
+
+Rules that make this a design and not a directory listing:
+
+- **`0700` on every directory the app creates**, matching the one precedent that is
+  already right: `session.go:111` creates its directory with `0o700`.
+- **Nothing in the artifact is written after install.** A mutable file inside
+  `core/<version>/` is a bug: it is what makes checksum verification and rollback
+  meaningless.
+- **`XDG_*` are honoured and never required.** With all of them unset the paths
+  resolve under `~/.local` / `~/.config` exactly as above. `HOME` itself may be
+  unset: resolve it with `getpwuid`, because `os.UserHomeDir` **fails** without
+  `HOME` (`session.go:66-70`) and that is the `env -i` bug in `lifecycle.md` §6.
+- **`XDG_RUNTIME_DIR` may be absent** (not set on every shell, not set under `env
+  -i`). Fall back to `<state root>/runtime` and note the weaker guarantee: the pid
+  file is then not guaranteed to be cleaned by the OS on logout, which is why the
+  stale-core reap validates the pid's start time before signalling (`lifecycle.md`
+  §4.1).
+- **The state root is the only mutable root**, so "reset the app" is one `rm -rf` of
+  `XDG_STATE_HOME/muse-for-linux`, and "uninstall" additionally removes the data root.
+
+Why not literally one directory: a single directory would put a 40 MB immutable
+artifact and a session id in the same tree, so a user clearing state loses the
+install, and an upgrade writes into a directory that is also user-writable state. The
+XDG split is the standard answer and costs one variable per category — and the app
+supplies them, not the user (`lifecycle.md` §6.3).
+
+### 1.3 Upgrade and rollback
+
+- Install writes a **new** versioned directory, fully, and verifies `artifact_sha256`
+  and the venv's imports (`python -c "import muse_core, acp, pydantic"`).
+- Only then does it `rename(2)` a temp symlink over `current`, and move the old
+  `current` to `previous`. A crash before the rename leaves junk in the data root,
+  never a broken `current`.
+- **Rollback** is the same operation in reverse: `current -> previous`. It is the `r`
+  action behind every "the app's own copy is damaged" sentence
+  (`lifecycle.md` §2.6, §5.3).
+- **GC** keeps `current`, `previous`, and the version named in `provision.json`; it
+  deletes older versioned directories at the *end* of a successful launch, never
+  during one.
+- The mock store and `last-session` live outside the artifact, so an upgrade never
+  touches a conversation.
+
+---
+
+## 2. Q2 — How the SDK arrives without the user cloning a repo
+
+### 2.1 The licence, verified
+
+- `muse-gadget-sdk/LICENSE` line 1: **"Apache License / Version 2.0, January 2004"**.
+- `linux/pyproject.toml` declares `license = "Apache-2.0"`.
+- No `NOTICE` file exists at the repo root or under `linux/` (measured; a NOTICE is
+  optional, and its absence means §4(d) obligations do not apply).
+
+**Bundling is therefore permitted**, with the standard obligations: ship the licence
+text verbatim, and mark modified files. We intend **no modifications**, so §4(b) does
+not trigger; if a bundled file is ever patched, the patch goes in `PROVENANCE.json`
+with the reason and a diff.
+
+### 2.2 What is actually bundled — a subset, not the SDK
+
+muse-core imports exactly three things from `musegadget`
+(`muse-core/src/muse_core/sdk.py:4-14`, resolved in `load()` at `:180-199`):
+
+| Seam part | Module | Third-party imports (verified by grep on the pinned clone) |
+|---|---|---|
+| `executor` | `musegadget/executor.py` | **none — stdlib only** (`json, logging, os, pwd, select, shutil, signal, socket, subprocess, sys, time`) |
+| `fileops` | `musegadget/fileops.py` | **none — stdlib only** (`base64, contextlib, errno, hashlib, json, os, stat, sys`) |
+| `description` | `musegadget/link_client.py` | `musegadget.noise` (`link_client.py:52`) → **cryptography + websockets** |
+
+So:
+
+- **Bundle** `musegadget/__init__.py` (version only), `executor.py`, `fileops.py`,
+  `LICENSE`, and `PROVENANCE.json` naming the upstream commit
+  (`11995aabfb415dd3818a0ab62234b8e0b6da4c46`, 2026-11-30, measured in the clone).
+- **Do not bundle** `link_client.py` and everything that reaches it — that is where
+  `cryptography` and `websockets` come from, and those two are the entire reason a
+  fresh install needs wheels at all (`planning.md` §6 item 3).
+- **Retire the `description` part under the service transport**
+  (`§3`): when the service registers the device, muse-core never builds a
+  `LinkSession` and never needs `DeviceDescription`. The seam keeps three part names
+  so its contract does not change; `description` reports `stand-in` with the reason
+  "provided by the musegadget service", which is *true* rather than a degradation
+  (`sdk.py:180-199` records exactly that kind of branch, and `Part.verify` at
+  `:129-152` makes a false claim fail a test).
+
+Net dependency set for a shipped core: **`agent-client-protocol` + `pydantic` + the
+standard library**. That is a `pip install` into a venv that fits in a few megabytes,
+and it makes `python3-venv` the only system prerequisite for mock mode.
+
+### 2.3 The service still gets the whole SDK — from its own installer
+
+Real Link needs the SDK *service*, which needs `cryptography`, `websockets`,
+`python3-dbus`, `python3-gi`, BlueZ and root. That is upstream's installer's job, not
+ours (`install.sh` installs distro packages, a pinned checksum-verified `uv`, the venv
+in `/opt/musegadget`, the systemd unit, and the BlueZ MTU drop-in). Our step is to run
+it **automatically and without a user command** (`planning.md` §4 step 2), through a
+privilege dialog, with its progress surfaced in the TUI (§4, §5).
+
+Two consequences worth stating because they shape the failure text:
+
+1. The installer needs the network and root; both can be absent. Both have a sentence
+   and a retry (§5).
+2. The installer is the *only* thing that writes `/var/lib/musegadget` (mode `0700`,
+   root-owned — measured). Nothing else in this app may try.
+
+### 2.4 If bundling were disallowed
+
+Then the fallback is a pinned release with checksum verification into
+`<data root>/sdk/<version>/`, verified against a hash embedded in the TUI, with the
+same `previous`/rollback discipline as §1.3. It is not preferred: it adds a download
+dependency to a step that currently has none, and puts a network failure between a
+user and a working mock conversation. Recorded for completeness only.
+
+---
+
+## 3. Q3 — Token and pairing state: the app does not own it
+
+This is the durable answer the bead asks for, and it consumes `planning.md` §6 item 4
+rather than inventing a second one. `planning.md` offers two options; this is the
+second, with the reasoning that eliminates the first.
+
+### 3.1 The facts
+
+| Fact | Evidence |
+|---|---|
+| Pairing state is root-only | measured `drwx------ root root /var/lib/musegadget`; `pairing.json` written `0600` (`musegadget/config.py:141-160`) |
+| A *service* already owns the Link session | `/etc/systemd/system/musegadget.service`, `ExecStart=/opt/musegadget/venv/bin/musegadget run`; running on vici since 2026-12-01 01:40 (measured `systemctl status`) |
+| That service refreshes the token itself | `musegadget/service.py:262-291` (`_maybe_refresh`), rotation cadence `TOKEN_REFRESH_AGE_S = 3 * 3600` |
+| Rotation replaces **both** tokens | `service.py:283-289` rewrites `access_token` *and* `refresh_token`, then `config.save_json` |
+| On a rejected token the pairing is deleted | `service.py:290-291` (`delete_json`) |
+| The service exposes a local Unix socket with exactly the primitives muse-core needs | `service.py:297-312` (`serve_local`: one JSON line in, one out; `wait` for the reply), `:314-390` (`{"op":"subscribe_chat"}` NDJSON stream), `:305-308` (`{"op":"muse_name"}`) |
+| The socket is group-readable by the command account | `service.py:307-312` `chown(root, account.gid)` + `chmod 0o660`; measured `srw-rw---- root bitnom /run/musegadget/musegadget.sock` |
+| Default socket path | `musegadget/config.py:27-28` (`/run/musegadget/musegadget.sock`) |
+| The CLI is a socket client, so this is a supported public surface | `musegadget/cli.py:145-190` (`send-user-msg` opens the socket, one request line, optional wait) |
+| muse-core today reads the pairing file directly and builds its own session | `muse-core/src/muse_core/link.py:470-525` (`config.load_json(config.PAIRING_FILE)`, `fetch_vms_with_status`, `LinkSession(...)`) |
+| Replies do not name the message they answer; the SDK serialises one waiter per chat | `service.py:99-101`; mirrored in `link.py:571-580` |
+
+### 3.2 Why `~/.musegadget-state` goes stale — the precise mechanism
+
+It is not "the copy ages". Rotation is **destructive on both fields**
+(`service.py:283-289`): a refresh hands back a *new* refresh token, so the old one is
+spent. Copy the directory at 10:00, let the service rotate at 12:00, and the copy now
+holds:
+
+- an `access_token` the API has already rejected, and
+- a `refresh_token` already redeemed — it cannot refresh itself into validity again.
+
+There is no self-healing path. The copy is dead the moment the service rotates, and
+the service rotates on a 3-hour timer whether or not anything is watching. That is
+why `planning.md` §6 item 4 calls it a probe workaround: it worked for one afternoon.
+
+### 3.3 The decision
+
+> **muse-core never reads pairing or identity state. It speaks to the running
+> `musegadget` service over `/run/musegadget/musegadget.sock`, which is the single
+> Link session and the single owner of the token.**
+
+A new transport, `ServiceLinkTransport` (bead P4), implements the existing
+`LinkTransport` interface (`link.py:93-160`) over that socket:
+
+| Primitive | Socket request | Notes |
+|---|---|---|
+| `ask(message, session_id)` | `{"message": …, "session_id": …, "wait": N}` | the service already implements send-then-wait; this is the SDK's own `send_and_wait` pattern, which is also what `swarm-erj.22` wants for fresh chats |
+| `send(message, session_id)` | `{"message": …, "session_id": …}` (no `wait`) | |
+| live events | `{"op":"subscribe_chat","session_id":…}` → NDJSON `ready` / `chat_event` / `error` | replaces `_ensure_subscriber` (`link.py:601-624`) |
+| Muse's name | `{"op":"muse_name"}` | replaces the identity-heavy `link/status` path (`link.py:625-644`) |
+
+### 3.4 How a refreshed token reaches the app — it does not, and that is the point
+
+The app's only credential is a **socket connection**, not a token. Concretely:
+
+1. The service rotates the token in place (`service.py:283-289`). The live
+   `LinkSession` is unaffected; no file the app could read ever changes.
+2. If the service restarts or its connection drops, the socket stream emits a terminal
+   `{"type":"error", …}` record and closes (`service.py:414-421`). muse-core sees EOF,
+   reports "Link reconnecting" to the TUI, and reconnects with backoff — the same
+   behaviour `musegadget send-user-msg` has (`cli.py:145-190`).
+3. If the pairing is revoked, the service deletes the pairing file
+   (`service.py:290-291`) and every socket request answers `{"ok": false, "error":
+   "not connected to the Muse"}`. muse-core turns that into one sentence — "This
+   device is no longer paired with Muse" — and the wizard's re-pair step, never into
+   "refresh your token".
+
+**There is no propagation window, no copy to invalidate, and no file whose staleness
+can break the chat.** The refresh problem stops existing rather than being solved.
+
+### 3.5 Why the alternatives are rejected
+
+| Option | Why not |
+|---|---|
+| Shared group / ACL on `/var/lib/musegadget` | `config.save_json` **replaces** the file with a fresh `0600` inode on every rotation (`config.py:141-160`: `os.open(…, 0o600)` + `os.replace`). An ACL on the file is destroyed at exactly the moment it matters, so it needs a systemd path-unit that races the service. It also widens a deliberately root-only secret to a user-readable file for no functional gain — the same data is available through the socket without exposing the refresh token. |
+| Copy the directory and set `MUSEGADGET_STATE_DIR` | §3.2: dead after one rotation. This is the workaround the plan forbids shipping (`planning.md` §3). |
+| Keep both sessions (service *and* muse-core) | Two clients on one chat steal replies, because Muse's replies do not name their message and the SDK serialises one waiter per chat (`service.py:99-101`). The service would also have to know which of its registrations is answering, and the device identity is registered twice. |
+| Ask the user for the token again | The token is not the pairing. Re-entering an SDK token does not restore a pairing, and `config.sdk_token_hint` (`config.py:100-108`) warns that a changed token only takes effect after pairing again. |
+
+### 3.6 What muse-core loses, and what it says about it
+
+The socket exposes four operations, not the whole `LinkSession`. Each gap gets an
+honest behaviour and a filed bead (P6), never an invented one:
+
+| Gap | Honest behaviour |
+|---|---|
+| `open_side_chat` / `exists` (used by `link.py:616-619`) | answer "unknown" for the real transport; **never claim a real-Link resume**. `session.go:10-17` already documents that a live chat has no replayable backlog, so this matches reality instead of papering over it. |
+| `history` (Link keeps no backlog — `link.py:20-24`, `:621-624`) | empty list plus a note; the TUI already reports restored-vs-live (`session.go:170-177`). |
+| `voice` (`link.py:153-160`) | "voice notes need the direct Link and are not available on this transport yet" — a sentence, not an error code. |
+| device commands (`system.run`, `file.read`/`file.write`, `device.health` — `muse-core/src/muse_core/device.py:112-191`) | unaffected: they run in-process against the bundled `executor`/`fileops` subset (§2.2), not through the Link. |
+
+Two of those four are candidates for an upstream ask on the SDK's socket protocol
+(`open_side_chat`, `voice`); the bead files it as an upstream gap, not as our work.
+
+---
+
+## 4. Q4 — Progress and failure
+
+### 4.1 The steps, named
+
+Every step is a record in `provision.json`, written atomically after completion
+(atomic write is already the house pattern: `musegadget/config.py:141-160`,
+`session.go:102-125`). A crash resumes at the first record that is not `done`, which
+is what "resumable" means here — no re-downloading, no re-pairing.
+
+| Step | What it does | Needs | Skipped when |
+|---|---|---|---|
+| `P1 preflight` | OS/distro, free disk (≥ 200 MB), network reachability, BlueZ presence | nothing | never |
+| `P2 core artifact` | resolve or install the versioned artifact (§1.3) | network **only if** not already resolved | artifact already verified |
+| `P3 sdk service` | run `install.sh` (pinned, from the vendored copy) into `/opt/musegadget`, enable+start the unit | root, network, BlueZ | service already active **and** version matches |
+| `P4 sdk token` | prompt in the TUI; hand to the privileged step; store in `/var/lib/musegadget/sdk_token` | operator paste | token already present |
+| `P5 pairing window` | open Bluetooth pairing, show `MuseGadgetXXXXXX`, 10-minute window, re-openable | root, the operator's phone | already paired |
+| `P6 verify` | socket connect → `muse_name` → one real round trip | paired device | never (this is the pass condition) |
+| `P7 finalize` | write `config.toml` (`transport = "real"`), mark journal complete, GC old artifacts | nothing | never |
+
+`P2` is the only step mock mode needs. That is deliberate: a developer without a
+gadget reaches a working conversation after one step, and the user with a gadget sees
+the same progress machinery for the other six.
+
+### 4.2 What the user sees
+
+Each step emits `progressMsg{step, done, total, detail}`; the TUI renders a step list
+with the current step animated (the motion is `swarm-erj.28`'s scope — this document
+fixes the *state machine and words*). Rules:
+
+- The current step is always named in words, not in a step number alone: "Installing
+  the Muse SDK (this needs your password)…".
+- Where progress is knowable, it is shown (bytes for a download, step count for the
+  installer); where it is not, say so: "Working — the installer doesn't report
+  progress."
+- Nothing waits silently for more than 300 ms without a visible change.
+- A step that needs the operator (password, token paste, phone pairing) says exactly
+  what to do and what happens next, and leaves a "why" line for the security-minded:
+  "the token is stored root-only by the Muse SDK installer; this app never keeps a
+  copy."
+
+### 4.3 Failure classes, each with one sentence and one action
+
+| Class | Detected by | Sentence | Action |
+|---|---|---|---|
+| no network | DNS/connect error during `P2`/`P3` | "Can't reach the internet to finish setup." | `[retry]` (resumes at the same step) |
+| privilege declined | polkit returns `not authorized` / `dismissed` | "Setup needs administrator permission to install the Muse SDK." | `[ask again]` + a text fallback for a machine with no polkit agent |
+| no space | `ENOSPC` during extract | "Not enough free disk space: 200 MB needed, 40 MB free." | `[free space]` + `[choose another location]`? no — a single app root; instead `[retry]` |
+| checksum mismatch | `artifact_sha256` mismatch | "The downloaded copy of muse-core is damaged." | `[download again]` (deletes that cache entry first) |
+| artifact half-extracted | `current` dangling or manifest missing | "The app's copy of muse-core is incomplete." | `[repair]` → rollback to `previous`, then retry |
+| service won't start | unit failed after install | "The Muse service didn't start: `<first line of journal>`." | `[show log]` `[retry]` |
+| Bluetooth unavailable | no controller / BlueZ absent | "This machine has no Bluetooth adapter, so it can't connect to a Muse." | `[quit]`, with a link to the mock/dev mode for developers |
+| token rejected | `config.sdk_token` raises `ValueError` (`config.py:66-79`) | "That token isn't a Muse SDK token (it should start with `mgst_` and be 48 characters)." | re-open the paste field |
+
+Never a stack trace (the core's tracebacks currently go nowhere at all —
+`client.go:110`), never a bare exit code (`exit 78` from the installer's trust-store
+check becomes "Setup refused to continue because this machine's CA certificates are
+not trusted", with the installer's own line quoted).
+
+---
+
+## 5. Q5 — Offline and partial states
+
+| State | Detection | Sentence | Self-repair |
+|---|---|---|---|
+| offline, nothing installed | `P1` network probe fails and `current` is absent | §4.3 row 1 | retry; progress kept |
+| offline, core installed, service install pending | network probe fails at `P3` | "The app works, but live Muse needs the SDK — that download needs internet." | `[continue in mock]` **labelled as mock** or `[retry]` |
+| corrupt cache | `artifact_sha256` mismatch, or a `.part` file older than the manifest | §4.3 row 4 | delete that one cache entry, re-fetch |
+| half-extracted artifact | `core/current` dangling, or `manifest.json` unreadable | §4.3 row 5 | flip to `previous`, re-extract; if `previous` is also bad, re-install |
+| stale SDK | `PROVENANCE.json`'s commit ≠ the artifact manifest's `sdk_commit`, or the seam reports `stand-in` for `executor`/`fileops` (`sdk.py:180-199`) | "The bundled Muse SDK is out of date." | reinstall the artifact (P2) |
+| stale pairing copy | `~/.musegadget-state/` exists | "An old copy of pairing data is on this machine and is no longer used." | `[delete it]` — a one-click cleanup, offered once, never silently deleted (it contains credentials; deleting someone's file without asking is not a repair) |
+| service down, paired before | socket `ECONNREFUSED` but `/var/lib/musegadget` readable-existence check says a pairing exists | "The Muse service isn't running." | `[start it]` (systemctl via polkit), then reconnect |
+
+The stale-pairing-copy row is the one that closes `planning.md` §6 item 4 in the
+user-visible sense: the workaround stops being load-bearing (§3), and the leftover is
+cleaned up with consent.
+
+---
+
+## 6. Q6 — The acceptance test
+
+**Mock variant — `TestCleanEnvProvisionMock`** (`muse-tui/internal/provision/provision_test.go`):
+
+1. `env -i`, empty app root, no `XDG_*`, no `HOME`, no `MUSE_*`, network disabled at
+   the test's own seam (a fake fetcher that returns an error).
+2. Run the TUI with `--headless --mock --prompt "hello Muse"`.
+3. Assert: the core artifact resolved from the *bundled* path (no fetch attempted),
+   a session UUID was minted, `stopReason: end_turn`, a mock-labelled reply, and
+   `device.health hostname:` printed — with **no user-side install step**.
+4. Assert the resulting tree: `<state root>` exists `0700`, `last-session` written,
+   no file created under `$HOME` outside the XDG defaults, nothing written into
+   `core/<version>/`.
+5. Second run resumes the same session id (`session.go:156-190`), proving the state
+   root survives a restart.
+
+**Real variant — `TestCleanEnvProvisionReal`**: the same, except `P1`–`P7` run for
+real against a paired gadget and the pass condition is one live round trip
+(`planning.md` §4 step 5: a wizard that ends without a live reply is not done).
+
+> **This test is BLOCKED and no lane can unblock it.** It needs `musegadget pair`
+> plus the phone side of pairing, which are the operator's alone (`planning.md` §8;
+> `AGENTS.md`: no lane can pair a gadget). It is named so it can be run the day a
+> paired machine exists, and nothing in this document or its beads may describe it as
+> passing.
+
+Companions:
+
+- `TestProvisionResumeAfterCrash` — kill the provisioner between `P2` and `P3`;
+  relaunch resumes at `P3` and does not re-download.
+- `TestProvisionOfflineMock` — §5 row 1 and 2, including the labelled mock mode.
+- `TestProvisionCorruptCache` — truncate a cached artifact; assert re-fetch, not a
+  crash.
+- `TestProvisionRollback` — corrupt `current`; assert `previous` is promoted and the
+  conversation in `<state root>` is untouched.
+- `TestProvisionRootPermissions` — every created directory is `0700` and no file the
+  app creates is group- or world-readable.
+- `TestProvisionNoSecretInArgv` — the token is never present in a child's
+  `/proc/<pid>/cmdline` (§7).
+
+---
+
+## 7. The token, specifically
+
+The one secret the app handles is the SDK token the operator pastes in the wizard
+(`planning.md` §4 step 3). Handling rules, and why:
+
+- **Never in argv.** `install.sh` accepts `--sdk-token TOKEN` (`usage()`), but argv is
+  world-readable through `/proc/<pid>/cmdline`. Do not use it.
+- **Never in a file we own.** A second copy of a secret is the §3.2 bug again.
+- **Pass it in the privileged child's environment, for that one process.** The SDK
+  reads `MUSEGADGET_SDK_TOKEN` (`musegadget/config.py:33`, `sdk_token()`), and a
+  child's `/proc/<pid>/environ` is readable only by the same uid and root. This is a
+  variable *the app* sets on a child it spawns — not a variable the user sets, so it
+  does not violate "no env vars in production" (`lifecycle.md` §6.3); the user-facing
+  invariant is untouched. It is recorded here because it is the one place where a
+  variable is the *safer* transport, and a future reader will otherwise "clean it up".
+- **Never logged.** Display only `config.sdk_token_fingerprint`'s form (length + SHA-256
+  prefix, `config.py:110-118`); never a character of the token.
+- **Never in the transcript.** The TUI's paste field is masked and the value is
+  dropped from the model when the step completes.
+
+If the installer's copy is not vendored, `P3` fetches `install.sh` from the pinned
+upstream URL and verifies a hash embedded in the TUI — the installer itself is
+supply-chain-relevant, and "curl | bash" from an unverified URL is not something this
+app does.
+
+---
+
+## 8. UNKNOWNs and the experiments that settle them
+
+**8.1 Is the SDK's local socket in a *released* SDK, not just this machine's install?**
+On vici, `musegadget 0.1.0` at `/opt/musegadget/venv/.../site-packages/` contains
+`serve_local`, and the socket exists (`srw-rw---- root bitnom`). **UNKNOWN** whether
+the commit the installer would fetch (`git+…@main#subdirectory=linux`) has it.
+Experiment: install into a clean container from that URL and
+`grep -rl serve_local /opt/musegadget/venv/lib/python*/site-packages/musegadget/`.
+Settles whether P4 can land before any upstream change.
+
+**8.2 Does the installer run unattended with a token in the environment?**
+`install.sh` prompts on `/dev/tty` for the token unless `--sdk-token` is given, and
+reads confirmations from `/dev/tty`. **UNKNOWN** whether it reads
+`MUSEGADGET_SDK_TOKEN`. Experiment: `env MUSEGADGET_SDK_TOKEN=mgst_… bash install.sh
+--yes --no-pair` in a container, then check `/var/lib/musegadget/sdk_token`. If it
+does not, the fix is ours (a small wrapper that supplies the token through the
+installer's documented `--sdk-token` **inside a pty**, which is not world-readable) or
+an upstream ask — not argv.
+
+**8.3 Does the socket survive a service restart without musegadget's own client
+reconnecting?**
+`serve_local` unlinks and rebinds on start (`service.py:309-311`). Experiment: hold a
+`subscribe_chat` open, `systemctl restart musegadget`, assert EOF then successful
+reconnect. Settles the "Link reconnecting" path in §3.4.
+
+**8.4 How large is the artifact, really?**
+`du -sh` a built `<data root>/core/<version>/` with only `acp` + `pydantic` +
+the bundled subset. Settles the 200 MB preflight number in `P1` and the 40 MB example
+in §4.3 (both are placeholders today, marked as such).
+
+**8.5 Does `python3 -m venv` exist on every supported distro?**
+`python3-venv` is a separate package on Debian/Ubuntu. Experiment: a matrix of the
+six distro families `install.sh` already handles (`install.sh`'s `*_PACKAGES`
+arrays), checking `python3 -m venv --help`. Settles whether `P1` must be able to
+install a system package before `P2` can run — which would make a system package the
+first privileged step, not the SDK.
+
+---
+
+## 9. Corrections for `docs/planning.md`
+
+The doc is the leader's; these are corrections to hand over, not edits I made.
+
+1. **§4 step 2 ("SDK install — into `/opt/musegadget`, service started")** is right
+   and should add that this is the *only* privileged install step, and that it is the
+   SDK's own installer, pinned and hash-checked (§7).
+2. **§4 step 3 (token entry)** should say *where the token ends up*: root-only in
+   `/var/lib/musegadget/sdk_token`, never in the app's own tree (§3.3, §7). As
+   written, a reader could reasonably implement an app-side store — which is the
+   `~/.musegadget-state` mistake again.
+3. **§6 item 4 (durable pairing-state access)** is superseded by §3 here: the answer
+   is the service socket, and the ACL option is eliminated for a concrete reason
+   (rotation replaces the inode, `config.py:141-160`). Item 4 can close against this
+   document.
+4. **§6 item 3 (`websockets` dependency)** — with §2.2 and §3, muse-core's declared
+   dependencies become `agent-client-protocol` + `pydantic` only; `websockets` and
+   `cryptography` belong to the service's own install. `swarm-erj.23` should be
+   re-scoped to "no undeclared imports in muse-core" rather than "add websockets".
+5. **§7 "Verification criteria" (`go run .` from a clean machine reaches a linked,
+   working TUI`)** — add the mock-qualified criterion this document can actually
+   verify (`TestCleanEnvProvisionMock`), and keep the linked one explicitly
+   operator-blocked.
+
+---
+
+## 10. Implementation beads
+
+Filed under `swarm-erj`, one per buildable step, each naming its half; ids recorded in
+`swarm-erj.26`'s closing note.
+
+| Step | Bead | Half |
+|---|---|---|
+| App root resolution (XDG, 0700, `HOME`-less) | (filed: P1) | muse-tui |
+| Versioned artifact, manifest, symlink flip, rollback, GC | (filed: P2) | muse-tui |
+| Bundle the SDK subset + LICENSE + provenance | (filed: P3) | muse-core (packaging) |
+| `ServiceLinkTransport` over the service socket | (filed: P4) | muse-core |
+| Delete the `~/.musegadget-state` / `MUSEGADGET_STATE_DIR` workaround | (filed: P5) | muse-core |
+| Honest gaps on the service transport | (filed: P6) | muse-core |
+| Journal, resume, per-step failures, self-repair | (filed: P7) | muse-tui |
+| Privileged steps (installer, service, pairing) with a safe token path | (filed: P8) | muse-tui |
+| Clean-env provisioning acceptance | (filed: P9) | both halves, test only |
