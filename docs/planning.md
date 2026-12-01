@@ -313,3 +313,16 @@ These cannot be automated and stay with Tom:
   (sections 3–5).
 - **Then:** UX pass against the official Muse app as reference;
   whatever the SDK audits' P1s demand next.
+- **Deferred, post-v1 (bead swarm-jlu, P4):** Muse Spaces in the TUI —
+  render interactive spaces like the mobile app, using the unblock
+  technique (local HTTP server + pixel terminal browser in a split pane).
+  Gate: do not start until v1 is stable — every currently planned v1
+  feature done AND Tom has tested the app and confirmed it works.
+  Feasibility (verified Dec 1, 2026): the rendering half transfers
+  directly; the hard dependency is content — the Link has no spaces
+  read, so Meta's Spaces content cannot be fetched today (swarm-72k).
+  Phase 2 of the bead must answer content acquisition first (Link
+  spaces read, file-write delivery, or local-only spaces) and stop
+  rather than fake it if none yields real Spaces content. Caveats:
+  pixel is its own terminal app in a separate pane, not embedded in
+  the Bubble Tea layout, and it is 282 MB of Electron.
