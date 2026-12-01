@@ -125,8 +125,8 @@ def main() -> int:
 
         rid = request("_ai.apothic/muse/device/health", {})
         resp, _ = read_until(rid)
-        assert resp["result"]["hostname"], resp
-        print("device.health hostname:", resp["result"]["hostname"])
+        assert resp["result"]["payload"]["hostname"], resp
+        print("device.health hostname:", resp["result"]["payload"]["hostname"])
 
         print("E2E PASS: initialize + session/new (UUID) + prompt (mock reply) "
               "+ extension call all worked over stdio.")
