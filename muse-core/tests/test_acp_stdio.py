@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Headless end-to-end test: speak raw ACP JSON-RPC over stdio to muse-core.
 
-Spawns `python3 -m muse_core` (mock transport), then:
+Spawns `python3 -m muse_core --transport mock` (mock selected by flag, not by
+an environment variable), then:
   initialize -> session/new -> session/prompt -> an extension call,
 and asserts a streamed reply plus a UUID session id. Prints the transcript
 so a human can see exactly what happened.
@@ -45,10 +46,10 @@ def _pythonpath() -> str:
 
 def main() -> int:
     env = dict(os.environ)
-    env["MUSE_LINK_TRANSPORT"] = "mock"
+    env.pop("MUSE_LINK_TRANSPORT", None)  # the flag below is the only selector
     env["PYTHONPATH"] = _pythonpath()
     proc = subprocess.Popen(
-        [sys.executable, "-m", "muse_core"],
+        [sys.executable, "-m", "muse_core", "--transport", "mock"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True, cwd=ROOT, env=env, bufsize=1)
     assert proc.stdin and proc.stdout

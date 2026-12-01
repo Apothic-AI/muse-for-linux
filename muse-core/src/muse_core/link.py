@@ -40,6 +40,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from . import sdk as sdk_seam
+from .config import TRANSPORT_ENV, deprecated
 from .mockstore import MockChatStore
 
 MAX_HISTORY_EVENTS = 50  # SDK: history returns at most the newest 50 events
@@ -118,6 +119,10 @@ class LinkStatus:
     muse_name: str | None = None
     node_id: str | None = None
     detail: str = ""
+    #: The musegadget service socket this transport was configured with
+    #: (``--endpoint``). Reported so the flag is observable; the real transport
+    #: uses it once it goes through the service (swarm-erj.44).
+    endpoint: str | None = None
 
 
 class LinkTransport:
@@ -683,8 +688,11 @@ class RealLinkTransport(LinkTransport):
 
     kind = "real"
 
-    def __init__(self, device_commands=None) -> None:
+    def __init__(self, device_commands=None, endpoint=None) -> None:
         self._device_commands = device_commands  # DeviceCommands, for run_command
+        # The musegadget service socket --endpoint selects. Recorded and
+        # reported now; the service transport (swarm-erj.44) consumes it.
+        self.endpoint = str(endpoint) if endpoint else None
         self._session = None          # musegadget.link_client.LinkSession
         self._stop: asyncio.Event | None = None
         self._task: asyncio.Task | None = None
@@ -1037,6 +1045,7 @@ class RealLinkTransport(LinkTransport):
             registered=bool(session and session.registered.is_set()),
             muse_name=getattr(session, "muse_name", None),
             node_id=node_id,
+            endpoint=self.endpoint,
             detail=detail,
         )
 
@@ -1069,18 +1078,34 @@ def _event_text(event: dict) -> str | None:
     return None
 
 
-def make_transport(kind: str | None = None) -> LinkTransport:
-    """Select a transport. ``MUSE_LINK_TRANSPORT`` env, default ``mock``."""
-    kind = (kind or os.environ.get("MUSE_LINK_TRANSPORT", "mock")).lower()
+def make_transport(
+    kind: str | None = None,
+    *,
+    state_dir: str | os.PathLike[str] | None = None,
+    endpoint: str | os.PathLike[str] | None = None,
+) -> LinkTransport:
+    """Build the Link transport from an explicit choice.
+
+    ``kind`` is the ``--transport`` flag. When it is ``None`` the deprecated
+    ``MUSE_LINK_TRANSPORT`` is consulted (with one stderr warning), and failing
+    that the answer is **real**: a missing flag must not quietly hand a user a
+    mock conversation. Mock is selected explicitly.
+
+    ``state_dir`` is the ``--state-dir`` flag (mock chats) and ``endpoint`` is
+    the ``--endpoint`` flag (the musegadget service socket); neither is read
+    from the environment here.
+    """
+    if kind is None:
+        kind = deprecated(TRANSPORT_ENV) or "real"
+    kind = kind.lower()
     if kind == "real":
-        return RealLinkTransport()
+        return RealLinkTransport(endpoint=endpoint)
     if kind == "mock":
-        return MockLinkTransport()
+        return MockLinkTransport(state_dir=state_dir)
     if kind == "service":
         # Additive: the direct transport above still passes live traffic and
         # stays selectable as "real" until swarm-erj.45 removes the workaround.
         from .service_link import ServiceLinkTransport
 
-        return ServiceLinkTransport()
-    raise ValueError(f"unknown MUSE_LINK_TRANSPORT={kind!r} "
-                     "(want mock|real|service)")
+        return ServiceLinkTransport(socket_path=endpoint)
+    raise ValueError(f"unknown transport {kind!r} (want mock|real|service)")

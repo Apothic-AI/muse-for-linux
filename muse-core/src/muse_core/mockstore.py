@@ -38,7 +38,11 @@ import re
 import tempfile
 from pathlib import Path
 
-ENV_STATE_DIR = "MUSE_MOCK_STATE_DIR"
+from .config import STATE_DIR_ENV, deprecated
+
+# Kept as a name for callers and the test fixture; the variable itself is named
+# once, in config.py.
+ENV_STATE_DIR = STATE_DIR_ENV
 RECORD_VERSION = 1
 
 # A chat id is a UUID in practice, but a transport may be driven directly with
@@ -50,10 +54,11 @@ _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 def default_state_dir() -> Path:
     """The state dir to use when none is passed in.
 
-    ``MUSE_MOCK_STATE_DIR`` wins, then ``$XDG_STATE_HOME/muse-core/mock``,
-    then ``~/.local/state/muse-core/mock``.
+    ``--state-dir`` wins. When it is absent, the deprecated
+    ``MUSE_MOCK_STATE_DIR`` still works (with one stderr warning), then
+    ``$XDG_STATE_HOME/muse-core/mock``, then ``~/.local/state/muse-core/mock``.
     """
-    override = os.environ.get(ENV_STATE_DIR)
+    override = deprecated(ENV_STATE_DIR)
     if override:
         return Path(override).expanduser()
     root = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")

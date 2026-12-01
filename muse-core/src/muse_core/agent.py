@@ -31,7 +31,6 @@ from acp import (
     LoadSessionResponse,
     NewSessionResponse,
     PromptResponse,
-    run_agent,
     text_block,
     update_agent_message,
     update_agent_thought,
@@ -318,7 +317,8 @@ class MuseAgent(Agent):
         status = await self._link.status()
         return {"transport": status.transport, "paired": status.paired,
                 "registered": status.registered, "muse_name": status.muse_name,
-                "node_id": status.node_id, "detail": status.detail}
+                "node_id": status.node_id, "detail": status.detail,
+                "endpoint": status.endpoint}
 
     # -- extension handlers: device ---------------------------------------
     async def _device_result(self, method: str, call) -> dict:
@@ -417,8 +417,3 @@ def _prompt_text(prompt: list) -> str:
         if text:
             parts.append(text)
     return "\n".join(parts)
-
-
-def main() -> None:
-    import asyncio
-    asyncio.run(run_agent(MuseAgent()))

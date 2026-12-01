@@ -185,9 +185,14 @@ SDK); muse-core enforces the same limit with a semaphore.
 ## 🚀 Run
 
 ```sh
-./run.sh            # mock transport (default), ACP over stdio
-MUSE_LINK_TRANSPORT=real ./run.sh
+./run.sh                     # real Link (the default), ACP over stdio
+./run.sh --transport mock    # deterministic mock Link, no pairing
+./run.sh --version           # name, version and protocol, then exit
 ```
+
+Configuration is the command line: `--transport`, `--state-dir`, `--sdk-src` and
+`--endpoint` (see `src/muse_core/config.py`). The old `MUSE_*` variables still
+work as a deprecated fallback and warn once on stderr.
 
 `run.sh` adds `~/Code/acp-python/src` to `PYTHONPATH` if the `acp` package
 is not already importable (the official ACP Python SDK, 0.8.1, cloned at
@@ -195,7 +200,7 @@ is not already importable (the official ACP Python SDK, 0.8.1, cloned at
 
 ### Real mode also needs the gadget SDK
 
-Mock mode needs neither of these; `MUSE_LINK_TRANSPORT=real` needs both.
+Mock mode needs neither of these; real mode (the default) needs both.
 
 - **The SDK clone.** `musegadget` is imported from
   `~/Code/muse-gadget-sdk/linux/src` (override with `MUSE_GADGET_SDK_SRC`);
