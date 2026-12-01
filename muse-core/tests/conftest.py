@@ -13,6 +13,24 @@ import pytest
 
 import stand_in_sdk
 from muse_core import sdk as sdk_seam
+from muse_core.mockstore import ENV_STATE_DIR
+
+
+@pytest.fixture(autouse=True)
+def mock_state_dir(monkeypatch, tmp_path):
+    """Give every test its own mock chat state dir.
+
+    Mock chats are durable by design, so the default state dir is a *user*
+    directory — shared, and therefore a channel between runs: without this
+    fixture the suite would leave mock chats in ``~/.local/state``, and one
+    test's chat could be found by the next run's ``exists()``. Each test gets a
+    fresh tmp dir instead. A test that needs one chat in two transports points
+    both at the same path inside that tmp dir, which is how the restart test
+    proves durability without sharing anything across tests.
+    """
+    state = tmp_path / "mock-link-state"
+    monkeypatch.setenv(ENV_STATE_DIR, str(state))
+    return state
 
 
 @pytest.fixture
