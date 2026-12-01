@@ -49,27 +49,6 @@ class DeviceError(Exception):
 ENVELOPE_KEYS = ("ok", "method", "payload", "error")
 
 
-def _compat(method: str, payload: dict) -> dict:
-    """The extra flat keys today's ACP clients read from a reply.
-
-    Computed from the payload, so the SDK branch and the local fallback answer
-    with the same keys. Removed once the TUI tranche against the normalised
-    shape lands (the follow-up bead filed with swarm-erj.10).
-    """
-    if method == "device.file_read":
-        eof = bool(payload.get("eof", True))
-        return {"has_more": not eof, "final": eof,
-                "sha256": payload.get("sha256")}
-    if method == "device.file_write":
-        complete = bool(payload.get("complete", False))
-        return {"has_more": not complete, "final": complete,
-                "sha256": payload.get("sha256")}
-    if method == "device.system_run":
-        return {"stdout": payload.get("stdout", ""),
-                "exit_code": payload.get("exit_code")}
-    return {}
-
-
 def envelope(method: str, result: dict | None = None, *,
              error: str | None = None) -> dict:
     """One schema for every device.* extension reply.
@@ -87,9 +66,10 @@ def envelope(method: str, result: dict | None = None, *,
     wrapper, not by repeating dict literals per branch — and the local
     fallback emits exactly the SDK's key set.
 
-    The payload's fields are also hoisted to the top level, plus the per-method
-    keys in :func:`_compat`, because today's clients read them there. That
-    hoist is compatibility scaffolding and goes away with the flat keys.
+    There is deliberately no second shape: the payload's fields are not
+    repeated at the top level, so a reply has exactly :data:`ENVELOPE_KEYS`
+    and the old per-method spellings (``has_more``/``final``/``sha256``,
+    ``stdout``/``exit_code``) exist only inside the payload.
     """
     result = dict(result or {})
     if "payload" in result:  # SDK executor envelope: {"ok", "payload"|"error"}
@@ -106,9 +86,6 @@ def envelope(method: str, result: dict | None = None, *,
         "payload": payload,
         "error": None if ok else str(failure or f"{method} failed"),
     }
-    # Compatibility hoist: payload fields flat, then the older per-method keys.
-    reply.update(payload)
-    reply.update(_compat(method, payload))
     return reply
 
 

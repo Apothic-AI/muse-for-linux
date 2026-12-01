@@ -121,12 +121,12 @@ async def test_unknown_extension_is_method_not_found(agent):
 @pytest.mark.asyncio
 async def test_device_health_and_system_run(agent):
     health = await agent.ext_method("ai.apothic/muse/device/health", {})
-    assert health["hostname"]
-    assert "memory_mb" in health and "disk_gb" in health
+    assert health["payload"]["hostname"]
+    assert "memory_mb" in health["payload"] and "disk_gb" in health["payload"]
     run = await agent.ext_method("ai.apothic/muse/device/system_run",
                                  {"command": "echo hello-muse"})
-    assert run["exit_code"] == 0
-    assert "hello-muse" in run["stdout"]
+    assert run["payload"]["exit_code"] == 0
+    assert "hello-muse" in run["payload"]["stdout"]
 
 
 @pytest.mark.asyncio
@@ -137,11 +137,11 @@ async def test_device_file_roundtrip_64k_chunks(agent, tmp_path):
     first = await agent.ext_method("ai.apothic/muse/device/file_write",
                                    {"path": path, "offset": 0,
                                     "data_b64": b64, "final": True})
-    assert first["complete"] is True
+    assert first["payload"]["complete"] is True
     read = await agent.ext_method("ai.apothic/muse/device/file_read",
                                   {"path": path, "offset": 0})
-    assert base64.b64decode(read["data_b64"]) == data
-    assert read["eof"] is True
+    assert base64.b64decode(read["payload"]["data_b64"]) == data
+    assert read["payload"]["eof"] is True
     # Oversize chunk is refused (SDK rule: 64 KiB max).
     big = await agent.ext_method(
         "ai.apothic/muse/device/file_write",
@@ -155,11 +155,11 @@ async def test_device_file_roundtrip_64k_chunks(agent, tmp_path):
 async def test_device_run_does_not_block(agent):
     run = await agent.ext_method("ai.apothic/muse/device/run", {})
     assert run["ok"] is True
-    assert "musegadget run" in run["how_to"]
+    assert "musegadget run" in run["payload"]["how_to"]
 
 
 @pytest.mark.asyncio
 async def test_device_pair_is_guidance_not_blocking(agent):
     pair = await agent.ext_method("ai.apothic/muse/device/pair", {})
     assert pair["ok"] is False
-    assert "musegadget pair" in pair["command"]
+    assert "musegadget pair" in pair["payload"]["command"]

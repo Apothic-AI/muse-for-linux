@@ -78,11 +78,10 @@ fallback):
 | `payload` | object | the command's own fields; always an object, `{}` on failure |
 | `error` | string or null | why it failed; `null` on success |
 
-The payload's fields are repeated at the top level, together with the older
-per-method keys (`has_more`, `final`, `sha256` for `file.read`/`file.write`;
-`stdout`, `exit_code` for `system.run`), because today's clients read them
-there. That flat layer is compatibility scaffolding: it is removed once the TUI
-tranche against this schema lands.
+A reply carries exactly these four keys. The payload's fields are not
+repeated at the top level, and the older per-method spellings (`has_more`,
+`final`, `sha256` for `file.read`/`file.write`; `stdout`, `exit_code` for
+`system.run`) exist only inside `payload`.
 
 `device.health` — no params
 
@@ -93,8 +92,6 @@ tranche against this schema lands.
              "memory_mb": {"total": 31723, "available": 10611},
              "disk_gb": {"total": 963.3, "free": 172.4}, "temperature_c": 86.0}}
 ```
-flat: every payload field (`version`, `hostname`, `uptime_s`, `load`, `memory_mb`, `disk_gb`, `temperature_c`).
-
 `device.system_run` — `{"command": "uname -r"}`
 
 ```json
@@ -102,8 +99,6 @@ flat: every payload field (`version`, `hostname`, `uptime_s`, `load`, `memory_mb
  "payload": {"stdout": "6.16.3\n", "stderr": "", "exit_code": 0,
              "timed_out": false, "truncated": false, "duration_ms": 6}}
 ```
-flat: `stdout`, `stderr`, `exit_code`, `timed_out`, `truncated`, `duration_ms`.
-
 `device.file_read` — `{"path": "/etc/hostname"}`
 
 ```json
@@ -111,9 +106,6 @@ flat: `stdout`, `stderr`, `exit_code`, `timed_out`, `truncated`, `duration_ms`.
  "payload": {"path": "/etc/hostname", "size": 5, "offset": 0,
              "next_offset": 5, "eof": true, "data_b64": "dmljaQo="}}
 ```
-flat: the payload fields plus `has_more: false`, `final: true`, `sha256: null`
-(a read does not digest the file).
-
 `device.file_write` — `{"path": "/tmp/note.txt", "offset": 0, "data_b64": "YWJj", "final": true}`
 
 ```json
@@ -121,9 +113,7 @@ flat: the payload fields plus `has_more: false`, `final: true`, `sha256: null`
  "payload": {"path": "/tmp/note.txt", "size": 3,
              "sha256": "ba7816bf…", "complete": true}}
 ```
-flat: the payload fields plus `has_more: false`, `final: true`. A non-final
-chunk's payload is `{"path", "received", "complete": false}` with
-`has_more: true`, `final: false`, `sha256: null`.
+A non-final chunk's payload is `{"path", "received", "complete": false}`.
 
 `device.info` — no params
 
@@ -131,16 +121,12 @@ chunk's payload is `{"path", "received", "complete": false}` with
 {"ok": true, "method": "device.info", "error": null,
  "payload": {"exit_code": 0, "stdout": "node_id: …\n", "stderr": ""}}
 ```
-flat: `exit_code`, `stdout`, `stderr`.
-
 `device.doctor` — no params
 
 ```json
 {"ok": true, "method": "device.doctor", "error": null,
  "payload": {"exit_code": 0, "stdout": "all checks passed\n", "stderr": ""}}
 ```
-flat: `exit_code`, `stdout`, `stderr`.
-
 `device.run` — no params
 
 ```json
@@ -149,16 +135,14 @@ flat: `exit_code`, `stdout`, `stderr`.
              "how_to": "musegadget run   (or: sudo systemctl start musegadget)",
              "note": "The service stays connected to Muse and serves system.run / file.read / file.write / device.health."}}
 ```
-flat: `running`, `how_to`, `note`.
-
 `device.guide` — no params
 
 ```json
 {"ok": true, "method": "device.guide", "error": null,
  "payload": {"format": "markdown", "guide": "# Apothic Muse Core\n\n…"}}
 ```
-flat: `format`, `guide`. The same guide is attached to `link.register` as
-`commands_v2["device.guide"]`, so Muse can fetch it from either side.
+The same guide is attached to `link.register` as `commands_v2["device.guide"]`,
+so Muse can fetch it from either side.
 
 A failure keeps the same four keys and an empty payload, e.g.
 `{"ok": false, "method": "device.file_read", "payload": {}, "error": "[Errno 2] No such file or directory: '/nope'"}`.
