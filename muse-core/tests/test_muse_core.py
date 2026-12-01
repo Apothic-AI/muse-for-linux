@@ -56,10 +56,21 @@ async def test_new_session_mints_uuid_chat_id(agent):
 
 
 @pytest.mark.asyncio
-async def test_load_session_unknown_chat_fails(agent):
+async def test_load_session_resumes_a_minted_chat_and_refuses_an_unknown_id(agent):
+    """Replaces the old stub, which only asserted that loading fails.
+
+    One ACP session is one Muse side chat: a chat this agent minted is
+    resumable, and an id nothing ever minted is still refused. Durability
+    across a process restart is covered in test_mock_persistence.py — a
+    same-process assertion here would not prove it.
+    """
+    minted = (await agent.new_session(cwd="/tmp", mcp_servers=[])).session_id
     with pytest.raises(ValueError, match="no Muse side chat"):
         await agent.load_session(cwd="/tmp", session_id=str(uuid.uuid4()),
                                  mcp_servers=[])
+    resumed = await agent.load_session(cwd="/tmp", session_id=minted,
+                                       mcp_servers=[])
+    assert resumed is not None
 
 
 @pytest.mark.asyncio
@@ -93,8 +104,14 @@ async def test_prompt_unknown_session_fails(agent):
 @pytest.mark.asyncio
 async def test_link_extensions_roundtrip(agent):
     sid = (await agent.new_session(cwd="/tmp", mcp_servers=[])).session_id
+    # A chat nothing minted does not exist — asking must not create it.
+    assert (await agent.ext_method(
+        "ai.apothic/muse/link/exists",
+        {"session_id": str(uuid.uuid4())})) == {"exists": False}
+    # A minted chat exists before its first send: minting is durable now, and
+    # that is what makes session/load able to resume an untouched session.
     assert (await agent.ext_method("ai.apothic/muse/link/exists",
-                                   {"session_id": sid})) == {"exists": False}
+                                   {"session_id": sid})) == {"exists": True}
     sent = await agent.ext_method("ai.apothic/muse/link/send",
                                   {"session_id": sid, "message": "ping"})
     assert sent["ok"] is True

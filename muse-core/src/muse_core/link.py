@@ -33,6 +33,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from . import sdk as sdk_seam
+from .mockstore import MockChatStore
 
 MAX_HISTORY_EVENTS = 50  # SDK: history returns at most the newest 50 events
 
@@ -118,6 +119,25 @@ class LinkTransport:
         """
         raise NotImplementedError
 
+    async def ensure(self, session_id: str, cwd: str = "") -> None:
+        """Record that a chat was minted, if this transport can pre-create one.
+
+        ``session/new`` mints the id, but over Link a chat comes into being
+        with its first send to a fresh UUID. A transport whose chats outlive
+        the process records the mint here so ``exists`` answers True before
+        that first send; one that cannot pre-create a chat does nothing, which
+        is exactly the real transport's behaviour.
+        """
+        return None
+
+    async def known_chats(self) -> list[dict]:
+        """Chats this transport can still see, as ``{session_id, cwd, updated_at}``.
+
+        Empty by default: a transport that only knows the chats of this process
+        (real Link) enumerates nothing, so ``session/list`` stays as it was.
+        """
+        return []
+
     async def exists(self, session_id: str) -> bool:
         """True if Muse has seen this side chat (``exists`` primitive)."""
         raise NotImplementedError
@@ -142,8 +162,13 @@ class LinkTransport:
 
 @dataclass
 class _MockSession:
+    """One mock chat: its events, plus what the store needs to keep it."""
+
     session_id: str
     events: list[dict] = field(default_factory=list)
+    cwd: str = ""
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
 
     def log(self, role: str, text: str) -> dict:
         event = {
@@ -154,7 +179,32 @@ class _MockSession:
             "ts": time.time(),
         }
         self.events.append(event)
+        self.updated_at = event["ts"]
         return event
+
+    def to_record(self) -> dict:
+        from .mockstore import RECORD_VERSION
+
+        return {
+            "version": RECORD_VERSION,
+            "session_id": self.session_id,
+            "cwd": self.cwd,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "events": [dict(e) for e in self.events],
+        }
+
+    @classmethod
+    def from_record(cls, record: dict) -> "_MockSession":
+        events = [dict(e) for e in record.get("events") or []
+                  if isinstance(e, dict)]
+        return cls(
+            session_id=record["session_id"],
+            events=events,
+            cwd=record.get("cwd") or "",
+            created_at=float(record.get("created_at") or 0.0),
+            updated_at=float(record.get("updated_at") or 0.0),
+        )
 
 
 @dataclass
@@ -193,23 +243,56 @@ class MockAsk:
 
 
 class MockLinkTransport(LinkTransport):
-    """Deterministic in-memory Link. No network, no pairing, no token.
+    """Deterministic Link with durable chats. No network, no pairing, no token.
 
     By default every ask answers immediately with the labelled mock reply.
     Tests can script the next ask(s) with :meth:`script` — success, a
     multi-part reply, a stall, a ``LinkError`` or a ``LinkNotPaired`` — so
     the transport's failure and timing branches are reachable from the suite.
+
+    Chats are **not** process-local: identity and history live in
+    :class:`~muse_core.mockstore.MockChatStore`, so a chat minted by one
+    process is still there — same id, same history, in order — for the next
+    one. ``state_dir`` selects where; the default is
+    ``$MUSE_MOCK_STATE_DIR``, else ``$XDG_STATE_HOME/muse-core/mock``
+    (``~/.local/state/muse-core/mock``).
     """
 
     kind = "mock"
 
-    def __init__(self) -> None:
+    def __init__(self, state_dir: str | os.PathLike | None = None) -> None:
         self._sessions: dict[str, _MockSession] = {}
         self._lock = asyncio.Lock()
         self._script: dict[str | None, list[MockAsk]] = {}
+        self._store = MockChatStore(state_dir)
+
+    @property
+    def state_dir(self) -> "os.PathLike[str]":
+        """Where this transport's chats are kept on disk."""
+        return self._store.root
+
+    def _stored(self, session_id: str) -> _MockSession | None:
+        """The in-memory chat, or one hydrated from disk. Never creates."""
+        session = self._sessions.get(session_id)
+        if session is not None:
+            return session
+        record = self._store.load(session_id)
+        if record is None:
+            return None
+        session = _MockSession.from_record(record)
+        self._sessions[session_id] = session
+        return session
 
     def _session(self, session_id: str) -> _MockSession:
-        return self._sessions.setdefault(session_id, _MockSession(session_id))
+        """The chat, created in memory and on disk if this is its first event."""
+        session = self._stored(session_id)
+        if session is None:
+            session = _MockSession(session_id)
+            self._sessions[session_id] = session
+        return session
+
+    def _persist(self, session: _MockSession) -> None:
+        self._store.save(session.to_record())
 
     def script(self, behaviour: MockAsk, session_id: str | None = None) -> "MockLinkTransport":
         """Queue one scripted ``ask`` behaviour.
@@ -230,7 +313,9 @@ class MockLinkTransport(LinkTransport):
 
     async def _log(self, session_id: str, role: str, text: str) -> None:
         async with self._lock:
-            self._session(session_id).log(role, text)
+            session = self._session(session_id)
+            session.log(role, text)
+            self._persist(session)
 
     async def _play(self, behaviour: MockAsk, message: str,
                     session_id: str, cancel: asyncio.Event | None = None) -> str:
@@ -263,6 +348,7 @@ class MockLinkTransport(LinkTransport):
             session = self._session(session_id)
             session.log("user", message)
             session.log("assistant", self._mock_reply(message, session_id))
+            self._persist(session)
         return {"ok": True, "sent": True, "session_id": session_id,
                 "transport": "mock"}
 
@@ -286,11 +372,29 @@ class MockLinkTransport(LinkTransport):
         await self._log(session_id, "user", message)
         return await self._play(behaviour, message, session_id, cancel)
 
+    async def ensure(self, session_id: str, cwd: str = "") -> None:
+        """Record a minted chat so ``exists`` is True before its first send."""
+        async with self._lock:
+            session = self._session(session_id)
+            if cwd and not session.cwd:
+                session.cwd = cwd
+            self._persist(session)
+
+    async def known_chats(self) -> list[dict]:
+        return [
+            {"session_id": record["session_id"],
+             "cwd": record.get("cwd") or "",
+             "updated_at": record.get("updated_at")}
+            for record in self._store.records()
+        ]
+
     async def exists(self, session_id: str) -> bool:
-        return session_id in self._sessions
+        # Read-only on purpose: asking about an id must not mint it, or a load
+        # of a chat nobody created would start existing by being asked about.
+        return self._stored(session_id) is not None
 
     async def history(self, session_id: str) -> list[dict]:
-        session = self._sessions.get(session_id)
+        session = self._stored(session_id)
         if session is None:
             return []
         return [dict(e) for e in session.events[-MAX_HISTORY_EVENTS:]]
@@ -305,7 +409,9 @@ class MockLinkTransport(LinkTransport):
         session_id = session_id or str(uuid.uuid4())
         reply = self._mock_reply(message or "[voice note]", session_id)
         async with self._lock:
-            self._session(session_id).log("assistant", reply)
+            session = self._session(session_id)
+            session.log("assistant", reply)
+            self._persist(session)
         return {"ok": True, "session_id": session_id, "reply": reply,
                 "transport": "mock"}
 

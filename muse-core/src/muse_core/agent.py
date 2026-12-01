@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from acp import (
@@ -32,6 +33,7 @@ from acp import (
     text_block,
     update_agent_message,
     update_agent_thought,
+    update_user_message,
 )
 from acp.interfaces import Client
 from acp.schema import (
@@ -91,10 +93,15 @@ class MuseAgent(Agent):
 
     async def new_session(self, cwd: str, mcp_servers: list | None = None,
                           **kwargs: Any) -> NewSessionResponse:
-        # Minting a fresh UUID chat is spawning a session.
+        # Minting a fresh UUID chat is spawning a session. Recording the mint is
+        # what makes session/load possible at all: a transport that can keep a
+        # chat (mock) stores it now, so exists() answers True after a restart
+        # even if no prompt was sent. A transport that cannot pre-create a chat
+        # (real Link — a side chat is created by the first send) does nothing.
         session_id = str(uuid.uuid4())
         self._sessions[session_id] = {"cwd": cwd, "messages": []}
         self._cancel[session_id] = asyncio.Event()
+        await self._link.ensure(session_id, cwd=cwd)
         return NewSessionResponse(session_id=session_id)
 
     async def load_session(self, cwd: str, session_id: str,
@@ -103,18 +110,55 @@ class MuseAgent(Agent):
         await self._ensure_link()
         if not await self._link.exists(session_id):
             raise ValueError(f"no Muse side chat with id {session_id!r}")
-        self._sessions.setdefault(session_id, {"cwd": cwd, "messages": []})
+        session = self._sessions.setdefault(
+            session_id, {"cwd": cwd, "messages": []})
         self._cancel.setdefault(session_id, asyncio.Event())
+        # Resuming is a replay. The client that just relaunched has no history
+        # of its own, and Link keeps no backlog a client can read, so the agent
+        # streams the chat back in arrival order — the ACP shape for
+        # session/load — and keeps it as the conversation the next prompt
+        # continues rather than starts over.
+        if not session["messages"]:
+            replayed = []
+            for event in await self._link.history(session_id):
+                role, text = event.get("role"), event.get("text") or ""
+                if not text:
+                    continue
+                if role == "user":
+                    await self._send_update(
+                        session_id, update_user_message(text_block(text)))
+                elif role == "assistant":
+                    await self._send_update(
+                        session_id, update_agent_message(text_block(text)))
+                else:
+                    continue
+                replayed.append({"role": role, "text": text})
+            session["messages"] = replayed
         return LoadSessionResponse()
 
     async def list_sessions(self, cursor: str | None = None,
                             cwd: str | None = None, **kwargs: Any):
         from acp.schema import ListSessionsResponse, SessionInfo
-        return ListSessionsResponse(sessions=[
-            SessionInfo(session_id=sid, cwd=self._sessions[sid].get("cwd", ""),
-                        title=f"Muse chat {sid[:8]}", updated_at=None)
-            for sid in self._sessions
-        ])
+        infos: dict[str, SessionInfo] = {}
+        # Chats this process has open win: their cwd is the live one.
+        for sid, session in self._sessions.items():
+            infos[sid] = SessionInfo(session_id=sid,
+                                     cwd=session.get("cwd", ""),
+                                     title=f"Muse chat {sid[:8]}",
+                                     updated_at=None)
+        # Then the chats the transport still remembers from earlier runs. The
+        # real transport enumerates nothing, so this is a no-op there.
+        for record in await self._link.known_chats():
+            sid = record["session_id"]
+            if sid in infos:
+                continue
+            if cwd and record.get("cwd") and record["cwd"] != cwd:
+                continue
+            infos[sid] = SessionInfo(
+                session_id=sid, cwd=record.get("cwd") or "",
+                title=f"Muse chat {sid[:8]}",
+                updated_at=_iso(record.get("updated_at")))
+        return ListSessionsResponse(sessions=list(infos.values()))
 
     async def prompt(self, prompt: list, session_id: str,
                      **kwargs: Any) -> PromptResponse:
@@ -320,6 +364,13 @@ class MuseAgent(Agent):
     async def _send_update(self, session_id: str, update) -> None:
         if self._conn is not None:
             await self._conn.session_update(session_id=session_id, update=update)
+
+
+def _iso(ts: Any) -> str | None:
+    """A stored epoch timestamp as the ISO 8601 string ACP's SessionInfo wants."""
+    if not isinstance(ts, (int, float)) or ts <= 0:
+        return None
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat()
 
 
 def _prompt_text(prompt: list) -> str:
