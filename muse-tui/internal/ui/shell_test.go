@@ -10,6 +10,7 @@ package ui
 // cannot silently change layout.
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,9 +136,11 @@ func TestLongTranscriptLinesWrapInsteadOfClipping(t *testing.T) {
 				i, got, lay.Conversation, ln)
 		}
 	}
-	// Wrapping only adds newlines: the whole message is still there.
-	if !strings.Contains(strings.ReplaceAll(content, "\n", ""), strings.Repeat("the quick brown fox ", 19)) {
-		t.Fatalf("wrapped transcript lost text:\n%s", content)
+	// Wrapping only adds line breaks: every word is still there, in order. The
+	// space a line breaks at is consumed by the wrap, which is what makes the
+	// wrap invisible; no word is ever dropped, which is what this asserts.
+	if !containsWordRun(strings.Fields(content), strings.Fields(long)) {
+		t.Fatalf("wrapped transcript lost words of the long message:\n%s", content)
 	}
 	// And the whole frame stays inside the terminal.
 	for i, ln := range strings.Split(plain(m.View()), "\n") {
@@ -145,6 +148,19 @@ func TestLongTranscriptLinesWrapInsteadOfClipping(t *testing.T) {
 			t.Fatalf("frame line %d is %d columns wide: %q", i, got, ln)
 		}
 	}
+}
+
+// containsWordRun reports whether want appears as one contiguous run inside got.
+func containsWordRun(got, want []string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	for i := 0; i+len(want) <= len(got); i++ {
+		if slices.Equal(got[i:i+len(want)], want) {
+			return true
+		}
+	}
+	return false
 }
 
 // A title that cannot fit is ellipsis-truncated, never silently cut.
@@ -385,11 +401,11 @@ const goldenWide = `✦ muse · quality: 256 · session chat-mai… · link: moc
 >Chats   │Search chats…                 │Muse  Fix the build
  Search  │  menu: archived (1)          │— ready · enter to send · ◇ mock link
  Feed    │──────────────────────────────│
- Ideas   │ MAIN CHAT                    │Connected to muse-core over ACP. Sessio
- Goals   │>   Fix the build             │n chat-mai… - a fresh Muse side chat.
- Library │──────────────────────────────│Type a message, or /help for Muse comma
- Devices │ SIDE CHATS              + new│nds.
-         │    Read the plan             │
+ Ideas   │ MAIN CHAT                    │Connected to muse-core over ACP.
+ Goals   │>   Fix the build             │Session chat-mai… — a fresh Muse side
+ Library │──────────────────────────────│chat.
+ Devices │ SIDE CHATS              + new│Type a message, or /help for Muse
+         │    Read the plan             │commands.
          │                              │
          │                              │╭─────────────────────────────────────╮
          │                              ││ > Message Muse…  ( /help for comma… │
@@ -409,9 +425,9 @@ const goldenCollapsed = `✦ muse · quality: 256 · session chat-ma…
 >Chats   │Muse  Fix the build
  Search  │— ready · ◇ mock link
  Feed    │
- Ideas   │ Muse side chat.
- Goals   │Type a message, or /help for M
- Library │use commands.
+ Ideas   │fresh Muse side chat.
+ Goals   │Type a message, or /help for
+ Library │Muse commands.
  Devices │
          │╭────────────────────────────╮
          ││ > Message Muse…  ( /help … │

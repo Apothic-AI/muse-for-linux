@@ -76,6 +76,9 @@ type Model struct {
 	collapsed bool
 	panel     string
 
+	// diagWhere is the diagnostics-location sentence for this launch.
+	diagWhere string
+
 	// surfaces is the replica's other panels (Feed, Ideas, Goals, Library,
 	// Devices, Spaces, Settings). It owns which one is open and what it can read;
 	// the shell owns the frame around it. It is a pointer because Model is copied
@@ -197,6 +200,9 @@ type Start struct {
 	// Tier overrides terminal detection ("mono", "16", "256", "truecolor").
 	// Empty means detect once from the environment at startup.
 	Tier string
+	// DiagWhere says where the core's stderr is kept on disk, or why it is not —
+	// one honest sentence the diagnostics views show.
+	DiagWhere string
 }
 
 // New builds a model around a connected ACP client.
@@ -232,7 +238,7 @@ func New(client *acp.Client, start Start) Model {
 		// environment read: an explicit --tier must reach the animation too.
 		motion: NewMotion(tier, ReducedMotionFromEnv()),
 		chats:  start.Chats, saveIndex: start.SaveChats,
-		theme: theme, palette: p, layout: lay,
+		theme: theme, palette: p, layout: lay, diagWhere: start.DiagWhere,
 		panel: "chats", chatStates: map[string]chatState{},
 		expanded: map[string]bool{}, artifactSeen: map[string]bool{},
 		permissionTimeout: defaultPermissionTimeout, now: time.Now,
@@ -251,6 +257,7 @@ func New(client *acp.Client, start Start) Model {
 		m.surfaces.SetDiagnostics(func() ([]string, string) {
 			return client.StderrTail(6), client.StderrNote()
 		})
+		m.surfaces.SetDiagnosticsWhere(m.diagnosticsWhere)
 	}
 	return m
 }
@@ -260,15 +267,21 @@ func New(client *acp.Client, start Start) Model {
 // restored history under a marker that names its chat.
 func startLines(start Start, t Tokens, g Glyphs) []string {
 	ell := g.Text(GlyphEllipsis)
+	// The dash between the session and the sentence is typography, not a marker:
+	// the words are identical either way, and mono may not draw an em dash.
+	dash := "—"
+	if g.ASCII() {
+		dash = "-"
+	}
 	var lines []string
 	if start.Resumed {
 		lines = append(lines, t.Render(RoleInkDim,
-			"Connected to muse-core over ACP. Session "+shortID(start.SessionID)+ell+" - resumed from an earlier run."))
+			"Connected to muse-core over ACP. Session "+shortID(start.SessionID)+ell+" "+dash+" resumed from an earlier run."))
 		lines = append(lines, restoredMarker(start.SessionID, len(start.History), t, g))
 		lines = append(lines, restoredLines(start.History, t, g)...)
 	} else {
 		lines = append(lines, t.Render(RoleInkDim,
-			"Connected to muse-core over ACP. Session "+shortID(start.SessionID)+ell+" - a fresh Muse side chat."))
+			"Connected to muse-core over ACP. Session "+shortID(start.SessionID)+ell+" "+dash+" a fresh Muse side chat."))
 		for _, note := range start.Notes {
 			lines = append(lines, t.EmphasisStyle(RoleWarn).Render(g.Text(GlyphAttention)+" "+note))
 		}
@@ -627,8 +640,13 @@ func (m Model) View() string {
 }
 
 func (m *Model) render() {
+	// A repaint must not yank a reader who scrolled up back to the bottom; when
+	// they are at the bottom, stay pinned there across the reflow.
+	atBottom := m.viewport.AtBottom()
 	m.viewport.SetContent(m.transcript(m.viewport.Width))
-	m.viewport.GotoBottom()
+	if atBottom {
+		m.viewport.GotoBottom()
+	}
 }
 
 func (m Model) sendPromptCmd(text string) tea.Cmd {

@@ -33,6 +33,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -151,10 +152,38 @@ def manifest_for(wheel: Path, version: str, protocol: int) -> dict:
         "core_protocol": int(protocol),
         "artifact": wheel.name,
         "artifact_sha256": sha256_of(wheel),
+        "source_commit": source_commit(),
+        # The commit this artifact was built from, so a version directory can be
+        # named <version>-<sha8> after content rather than after a build (a
+        # rebuilt wheel is not byte-reproducible, so artifact_sha256 identifies
+        # one build, not one commit). "-dirty" is appended when the tree had
+        # uncommitted changes, because that artifact is not that commit.
         "requires_python": (metadata.get("Requires-Python") or "").strip() or None,
         "dependencies": [line.strip() for line in
                          (metadata.get_all("Requires-Dist") or [])],
     }
+
+
+def source_commit() -> str | None:
+    """The commit this artifact came from, or None when there is no git tree.
+
+    A consumer names install directories after this (docs/design/
+    managed-core-seam.md), so it is recorded as the commit plus "-dirty" when
+    the tree was modified - a dirty artifact is not that commit, and a name
+    that says otherwise is a small lie in a permanent place.
+    """
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=PACKAGE_DIR,
+                              capture_output=True, text=True, check=True)
+        sha = head.stdout.strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            return None
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "."],
+                               cwd=PACKAGE_DIR,
+                               capture_output=True, text=True, check=True)
+        return sha + "-dirty" if dirty.stdout.strip() else sha
+    except (OSError, subprocess.CalledProcessError):
+        return None
 
 
 def write_manifest(manifest: dict, dist_dir: Path) -> Path:

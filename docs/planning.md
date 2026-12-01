@@ -54,18 +54,27 @@ Two components are fine: the TUI plus muse-core. The shape is fixed:
   was a probe workaround only (Dec 1) and must not ship. Same for any
   other env-var workaround: if the app needs a path or a token, it finds
   it or asks for it inside the TUI.
-  *Status, measured (swarm-erj.25): this is a goal, not yet the code.*
-  `main.go` passes `os.Environ()` and `client.go` installs it verbatim,
-  so today the spawn path both sets and silently inherits twelve
-  variables (PYTHONPATH, MUSE_LINK_TRANSPORT, MUSE_MOCK_STATE_DIR,
-  XDG_STATE_HOME, MUSE_TUI_STATE_DIR, MUSE_GADGET_SDK_SRC,
-  MUSEGADGET_STATE_DIR, MUSEGADGET_SOCKET, HOME, PATH, the herdr pair,
-  and the passthrough itself). The replacement is flags plus an explicit
-  allowlist; the full table with its proving tests is
-  [docs/design/lifecycle.md](design/lifecycle.md) 6.2. The acceptance
-  command is `env -i ./muse-tui --headless --mock --prompt 'hello Muse'`,
-  which fails today because the state root refuses to resolve with HOME
-  unset — a real bug that test catches.
+  *Status, measured (swarm-erj.25, updated Dec 1 10:30 EST).* Half of
+  this is code now and half is still the goal:
+
+  - **The core takes flags** (.34): `--transport`, `--state-dir`,
+    `--sdk-src`, `--endpoint`, `--version`; exactly one function reads a
+    `MUSE_*`/`MUSEGADGET_*` variable and it warns on stderr. With no flag
+    and no variable the transport is **live** (the service socket), never
+    mock — a missing flag must not hand a user a mock conversation.
+  - **The app root resolves with no environment** (.41): `env -i` now
+    passes, which is what caught `run.sh` dying on an unset HOME while the
+    TUI blocked forever on a dead child.
+  - **Still the goal** (.35): `main.go` passes `os.Environ()` and
+    `client.go` installs it verbatim, so the TUI still sets and inherits
+    the twelve-variable table (PYTHONPATH, MUSE_LINK_TRANSPORT,
+    MUSE_MOCK_STATE_DIR, XDG_STATE_HOME, MUSE_TUI_STATE_DIR,
+    MUSE_GADGET_SDK_SRC, MUSEGADGET_STATE_DIR, MUSEGADGET_SOCKET, HOME,
+    PATH, the herdr pair, and the passthrough itself). The replacement is
+    the flag form plus an explicit allowlist; the table with its proving
+    tests is [docs/design/lifecycle.md](design/lifecycle.md) 6.2, and the
+    acceptance command is
+    `env -i ./muse-tui --headless --mock --prompt 'hello Muse'`.
 - muse-core stays an ACP server over stdio; the TUI stays the ACP
   client. That boundary does not change — only who owns setup does.
 
@@ -172,13 +181,14 @@ live check rather than trusting a green suite).
    `load_or_create()` patch is landed with a test that resolves the
    construction path against a stubbed SDK, so a rename fails a test
    rather than a live run.
-3. **`websockets` dependency — still needed for the direct-Link path.**
+3. **`websockets` dependency — needed only by the direct-Link fallback.**
    Missing from `~/.venvs/muse-core` (installed 17.4 by hand Dec 1). It
-   is declared by swarm-erj.23 because the real transport Tom is using
-   today speaks HTTP streams directly. Once swarm-erj.44 moves the Link
-   onto the service socket, muse-core imports neither websockets nor
-   cryptography on that path, and .23's real value becomes the
-   import-versus-declared test rather than the single line.
+   is declared by swarm-erj.23. **Updated Dec 1:** .44 landed and the
+   socket is now the ordinary path (.45), so `websockets` is imported only
+   when the direct transport is chosen — which it still is, deliberately,
+   because it is the only path with voice notes until .46 closes the
+   socket gaps. .23's durable value is the import-versus-declared test,
+   not the line.
 4. **Durable pairing-state access — DECIDED (swarm-erj.26).**
    muse-core stops touching pairing state at all and becomes a client of
    the already-running musegadget service over
@@ -193,23 +203,50 @@ live check rather than trusting a green suite).
    on every rotation, so the ACL dies exactly when it matters) and two
    Link sessions (replies do not name their message). Full reasoning:
    [docs/design/provisioning.md](design/provisioning.md) 3.
+   **LANDED Dec 1** (.44, live-verified: session 527eb7b7, end_turn,
+   "got you loud and clear over the service socket") and made the
+   ordinary path by .45 - flagless means the socket. The direct Link stays
+   as an explicit, tested fallback because it is the only path with voice
+   notes until .46. The stale ~/.musegadget-state copy is now *offered*
+   by exact path and removed only on explicit consent (.45 legacy.py),
+   never silently.
 5. **256 KiB subscribe event — DONE (.24).** Classification was decided
    from the SDK code: an oversized event is terminal, so it is recorded on
    the subscription and in `status().detail` while every event already
    received is kept, and no path appends a synthetic reply. Recoverable
    transport errors reconnect with bounded attempts.
-6. **swarm-erj.17 — closed Dec 1.** `cryptography` was missing from
+6. **swarm-erj.17 - closed Dec 1.** `cryptography` was missing from
    `~/.venvs/muse-core`, so SDK parts ran against a labelled stand-in.
    Installed 50.0.2; seam now reports executor/fileops/description all
    real; suite 64 passed, 1 skipped. Bead closure is with the leader.
+7. **Installable core - core half DONE (.42), TUI half open (.73).** The
+   wheel builds, installs into a throwaway venv and runs from it:
+   --version prints "muse-core 0.1.0 protocol 1", which is simultaneously
+   importlib.metadata, manifest.json and version.py. Two defects the build
+   surfaced, both now held by tests: agent-client-protocol>=0.8.1 resolves
+   to 1.1.0, and 1.0.0 deleted acp/helpers.py, so an *installed* core died
+   on import (pinned <1); and the install proof was silently testing the
+   source tree until it asserted the package landed in the venv's
+   site-packages. What remains is the versioned layout
+   core/<version>-<sha8> with current/previous, rollback and GC (.73),
+   whose seam with the TUI's resolution order is
+   [docs/design/managed-core-seam.md](design/managed-core-seam.md) -
+   written before either side landed, reader (.35) and writer (.73), with
+   one handshake (--version) as the only acceptance.
 
 ## 8. Verification criteria
 
 - `go run .` from a clean machine state reaches a linked, working TUI
   with no manual steps beyond the wizard (token + phone Add Device).
-- `MUSE_LINK_TRANSPORT=real go run . --headless --prompt "hello"`
-  returns a real Muse reply, not mock, not an error.
-- Mock mode still works end to end for development without pairing.
+- `go run . --headless --prompt "hello"` returns a real Muse reply, not
+  mock, not an error - the service socket is the default path since .45.
+  `MUSE_LINK_TRANSPORT=real go run . --headless --prompt "hello"` still
+  checks the direct-Link fallback, and `--transport real` is the
+  supported spelling of it.
+- Mock mode still works end to end for development without pairing -
+  now with an explicit flag: `go run . --mock`. Mock is *not* the default;
+  an unset transport means live, so a bare `go run .` on an unpaired
+  machine fails rather than pretending.
 - Full test suites green for both components; pins proven by filtered
   content comparison, never by tree-sha.
 - No env vars required to run the app in production.

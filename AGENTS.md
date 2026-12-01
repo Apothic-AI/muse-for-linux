@@ -31,13 +31,16 @@ A change belongs to **one** half. Say which one before you start:
   under the reverse-DNS namespace `ai.apothic/muse` — so a new Muse feature does not require a
   protocol fork.
 
-## Mock Link is the default, and the distinction is contractual
+## The mock-vs-live distinction is contractual, and LIVE is the default
 
-**`MUSE_LINK_TRANSPORT=mock` is the default; the whole loop runs end to end with no gadget.**
+**An unset transport means live** — muse-core speaks the `musegadget` service socket — and the
+whole loop runs end to end with no gadget only when mock is asked for explicitly: `--mock` (or
+`--transport mock`). Mock was the default until Dec 1; it is a flag now, so a run that says
+nothing is a live run (swarm-erj.45).
 
 **Live Link requires a paired gadget, and pairing is the operator's alone** — `musegadget pair`,
-then `MUSE_LINK_TRANSPORT=real`. **No lane can pair a gadget**, so no lane can produce a
-live-Link result on its own authority.
+then `MUSE_LINK_TRANSPORT=real` for the direct-Link fallback. **No lane can pair a gadget**, so no
+lane can produce a live-Link result on its own authority.
 
 The end-to-end result this project has actually passed was **headless in mock Link mode** —
 proven by a session UUID being minted, `stopReason: end_turn`, and `device.health` answering

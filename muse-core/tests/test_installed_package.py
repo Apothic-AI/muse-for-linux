@@ -87,6 +87,13 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     assert manifest["version"] == version
     assert manifest["core_protocol"] == protocol
     assert re.fullmatch(r"[0-9a-f]{64}", manifest["artifact_sha256"])
+    # A version directory is named <version>-<sha8> after CONTENT, not after a
+    # build: a rebuilt wheel is not byte-reproducible, so artifact_sha256
+    # identifies one build while source_commit identifies the code. When the
+    # build ran outside a git tree the key is None and the consumer falls back
+    # to the artifact hash - the seam doc names that order explicitly.
+    source = manifest["source_commit"]
+    assert source is None or re.fullmatch(r"[0-9a-f]{40}(-dirty)?", source), source
     # The dependency that broke the first install attempt: 1.x dropped
     # acp/helpers.py, so the wheel must refuse to resolve into it.
     assert any(dep.startswith("agent-client-protocol") and "<1" in dep
