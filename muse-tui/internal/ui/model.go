@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -183,7 +184,7 @@ func (m Model) View() string {
 		"  " + muted.Render("link: "+m.transport) +
 		"  " + muted.Render("paired: "+boolStr(m.paired))
 	if m.museName != "" {
-		header += "  " + muted.Render("muse: " + m.museName)
+		header += "  " + muted.Render("muse: "+m.museName)
 	}
 	status := ""
 	if m.working {
@@ -242,7 +243,7 @@ func (m Model) runSlash(text string) tea.Cmd {
 /run <cmd>        system.run — run a shell command here
 /read <path>      file.read — first 64 KiB chunk
 /write <p> <txt>  file.write — one final chunk
-/voice            Link voice status
+/voice <p.wav> [m] voice note: post a WAV (≤ 2 MiB) with an optional message
 /quit             exit`}
 		}
 	case "quit":
@@ -258,7 +259,7 @@ func (m Model) runSlash(text string) tea.Cmd {
 		return m.ext("_ai.apothic/muse/link/history",
 			map[string]any{"session_id": m.sessionID}, "history")
 	case "voice":
-		return m.ext("_ai.apothic/muse/link/status", nil, "voice (see link status)")
+		return m.runVoiceCmd(args)
 	case "run":
 		if len(args) == 0 {
 			return func() tea.Msg { return errMsg{fmt.Errorf("usage: /run <shell command>")} }
@@ -281,6 +282,93 @@ func (m Model) runSlash(text string) tea.Cmd {
 	default:
 		return func() tea.Msg { return errMsg{fmt.Errorf("unknown command: /%s (try /help)", cmd)} }
 	}
+}
+
+// sendFunc sends one Muse extension request. It is a seam so command
+// builders can be exercised without a live ACP client.
+type sendFunc func(method string, params map[string]any) (map[string]any, error)
+
+const (
+	voiceMethod = "_ai.apothic/muse/link/voice"
+	// maxVoiceBytes is muse-core's cap: 2 MiB of WAV audio per note.
+	maxVoiceBytes = 2 * 1024 * 1024
+)
+
+// runVoiceCmd is the /voice entry point.
+func (m Model) runVoiceCmd(args []string) tea.Cmd {
+	return voiceCmd(m.client.Extension, m.sessionID, args)
+}
+
+// voiceCmd posts the WAV named by args[0] to Muse as a voice note, with any
+// remaining words as the accompanying message. It refuses a missing, unreadable
+// or oversize file before any request is made, so an over-cap note never leaves
+// the client.
+func voiceCmd(send sendFunc, sessionID string, args []string) tea.Cmd {
+	return func() tea.Msg {
+		if len(args) == 0 {
+			return errMsg{fmt.Errorf("usage: /voice <path.wav> [message]")}
+		}
+		path := args[0]
+		message := strings.Join(args[1:], " ")
+
+		info, err := os.Stat(path)
+		if err != nil {
+			return errMsg{fmt.Errorf("voice: cannot read %s: %v", path, err)}
+		}
+		if info.IsDir() {
+			return errMsg{fmt.Errorf("voice: %s is a directory, not a WAV file", path)}
+		}
+		if info.Size() > maxVoiceBytes {
+			return errMsg{fmt.Errorf("voice: %s is %s, over the %s cap — nothing was sent",
+				path, humanBytes(int(info.Size())), humanBytes(maxVoiceBytes))}
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return errMsg{fmt.Errorf("voice: cannot read %s: %v", path, err)}
+		}
+		if len(raw) > maxVoiceBytes {
+			return errMsg{fmt.Errorf("voice: %s grew to %s while reading, over the %s cap — nothing was sent",
+				path, humanBytes(len(raw)), humanBytes(maxVoiceBytes))}
+		}
+
+		out, err := send(voiceMethod, map[string]any{
+			"wav_b64":    base64.StdEncoding.EncodeToString(raw),
+			"session_id": sessionID,
+			"message":    message,
+		})
+		if err != nil {
+			return errMsg{err}
+		}
+		return extResultMsg{title: "voice", body: voiceBody(out, len(raw))}
+	}
+}
+
+// voiceBody renders a link/voice reply as readable text — what was posted, over
+// which transport, and Muse's own reply — rather than raw JSON.
+func voiceBody(out map[string]any, size int) string {
+	reply, _ := out["reply"].(string)
+	if reply == "" {
+		pretty, _ := json.MarshalIndent(out, "", "  ")
+		return string(pretty)
+	}
+	line := "posted " + humanBytes(size) + " WAV"
+	if transport, _ := out["transport"].(string); transport != "" {
+		line += " (" + transport + ")"
+	}
+	return line + " → " + reply
+}
+
+// humanBytes formats a byte count for a one-line transcript entry.
+func humanBytes(n int) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	kib := float64(n) / unit
+	if kib < unit {
+		return fmt.Sprintf("%.1f KiB", kib)
+	}
+	return fmt.Sprintf("%.1f MiB", kib/unit)
 }
 
 // ext calls a Muse extension and renders the JSON result.
