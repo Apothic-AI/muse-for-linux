@@ -1,0 +1,179 @@
+# Muse for Linux — Planning
+
+> Owner: muse-for-linux-leader (keeps this doc current; it is the plan of
+> record for the space). Written by Muse, Dec 1, 2026. Status is as of
+> Dec 1, 2026, 02:17 EST unless a section says otherwise.
+
+## 1. Vision
+
+A Muse desktop app for Linux, cross-platform by nature. The user runs one
+app — the TUI — and everything just works. No multiple binaries to run, no
+manual install steps, no environment variables, no hand-run installer.
+
+The UX bar is the official Muse app. Tom calls its UI/UX gold. We must
+match it: clean, minimal, obvious, lively. Every state is explained, every
+wait is animated, every failure says what failed and how to fix it.
+
+## 2. What exists today
+
+Monorepo: `Apothic-AI/muse-for-linux` (`/home/bitnom/Code/muse-for-linux`
+on vici), git-subrepo monorepo. Main `359afb3` (plus `.env` gitignore
+commit `b8512f4`).
+
+| Component | Repo | Pin | Tests |
+| --- | --- | --- | --- |
+| muse-core | `Apothic-AI/muse-core` | `4836450` | 65 (was 13) |
+| muse-tui | `Apothic-AI/muse-tui` | `4eeea65` | 46 across 4 packages (was 0) |
+
+- **muse-core**: Python ACP server over the Link channel (official ACP
+  Python SDK 0.8.1). One ACP session = one Muse side-chat UUID.
+  Extensions `_ai.apothic/muse/link/*` and `_ai.apothic/muse/device/*`.
+- **muse-tui**: Go + Bubble Tea ACP client. Sessions, streaming, slash
+  commands `/health /status /history /run /read /write /voice /new /help`.
+- **Work package delivered Nov 30–Dec 1**: scaffold verified end to end
+  (mock), SDK audits for both halves, eleven backlog items landed
+  (`.6`–`.21`: voice notes, paged/decoded `/read`, transcript honesty,
+  scriptable mock transport, real session/cancel, device envelope,
+  registration identity + guide, collected stdio e2e, SDK seam,
+  `/write` safety, `/info` + `/doctor`, payload-first reads, flat-key
+  retirement, mock chat persistence, resume via session/load).
+- **Live Link proven Dec 1, 02:05 EST**: gadget paired, service
+  registered as `homelink-b6d2af`, Noise session established. A direct
+  SDK-level probe (send first, then subscribe) got a real live reply:
+  "Live Link is working — hello back, Tom." (model Muse Spark).
+
+## 3. Architecture — the TUI drives the core
+
+Two components are fine: the TUI plus muse-core. The shape is fixed:
+
+- The user runs **only the TUI**. The TUI spawns, manages, and restarts
+  muse-core. The user never runs muse-core directly and never runs a
+  second binary.
+- **Anything that needs installing is installed automatically when the
+  user runs the app**: SDK, venv, dependencies, pairing state. No manual
+  install steps, ever.
+- **No environment variables in production.** `MUSEGADGET_STATE_DIR`
+  was a probe workaround only (Dec 1) and must not ship. Same for any
+  other env-var workaround: if the app needs a path or a token, it finds
+  it or asks for it inside the TUI.
+- muse-core stays an ACP server over stdio; the TUI stays the ACP
+  client. That boundary does not change — only who owns setup does.
+
+## 4. Linking wizard (in the TUI)
+
+First run, or any run that finds the app unlinked, opens the wizard
+inside the main TUI — not a separate tool, not a README, not a shell
+command. Steps, in order:
+
+1. **Bluetooth check** — is Bluetooth LE available? If not, say so
+   plainly and say what is needed.
+2. **SDK install** — install the Linux Device SDK automatically
+   (into `/opt/musegadget`, service started). No user command.
+3. **Token entry** — the user pastes their SDK token (`mgst_…`, from
+   gadgets.muse.ai → Account → SDK tokens) inside the TUI. The token
+   is stored securely, never printed, never logged, never committed.
+4. **Pairing** — open Bluetooth pairing and show the device name
+   (`MuseGadgetXXXXXX`). Guide the user: Muse app → Settings →
+   Devices → Developer mode → Add Device → pick the shown device.
+   Pairing stays open 10 minutes; re-opening is a button, not a
+   command (`sudo musegadget pair` is what it does underneath).
+5. **Live verification** — send a real test message over Link and wait
+   for the real reply before declaring success. A wizard that ends
+   without a live reply is not done.
+6. **Done state** — the main TUI opens, linked, with status visible.
+
+Every step shows clear state, progress, and what to do next. Every
+failure says what failed and how to fix it — never a bare error code.
+
+## 5. Waiting-state animations
+
+Anything that requires wait time has nice TUI animations. This covers
+auto-install steps, the pairing wait, Link connecting, waiting on a
+Muse reply, and any other slow step. Rules:
+
+- No frozen screen, no bare spinner on a blank page, no dead silence
+  while something runs.
+- Lively, polished animation plus clear state: what is happening, how
+  far along it is where that is knowable, and what the user can do
+  meanwhile.
+- This is acceptance criteria for every waiting state in the wizard
+  and the main TUI, not a garnish. It is part of matching the official
+  Muse app UX bar.
+
+## 6. Open work (as of Dec 1, 02:17 EST)
+
+In priority order. The real-mode fix comes first; the wizard second.
+
+1. **Real `ask()` fresh-chat handling (muse-core).** `ask()` subscribes
+   before sending; subscribe to a chat Muse has not seen returns HTTP
+   404, which is recorded as a fake "subscription ended" reply.
+   Follow the SDK's `service.py send_and_wait` pattern: start the
+   follower, on 404 mark fresh, send the message (which creates the
+   chat), then re-subscribe. Verify with a real headless TUI run:
+   `MUSE_LINK_TRANSPORT=real go run . --headless`.
+2. **Identity API drift (muse-core, patched uncommitted).**
+   `link.py` called `Identity.load_or_create()`; the SDK exposes
+   module-level `load_or_create()`. Patch is in the working copy —
+   land it with tests, do not lose it.
+3. **`websockets` dependency.** Missing from `~/.venvs/muse-core`
+   (installed 17.4 by hand Dec 1). Add it to muse-core's declared
+   dependencies so a fresh install has it.
+4. **Durable pairing-state access.** `/var/lib/musegadget/pairing.json`
+   is root-only (0700), so muse-core running as the user cannot read
+   it. The copy at `~/.musegadget-state` plus `MUSEGADGET_STATE_DIR`
+   was a probe workaround only — it goes stale on token refresh.
+   Design a durable solution (shared group/ACL on the real state dir,
+   or muse-core going through the already-running musegadget service
+   as the single Link session). Pick one, prove it survives a token
+   refresh, and remove the workaround.
+5. **256 KiB subscribe event.** The SDK subscribe stream raised
+   `ValueError: Muse chat event exceeds 256 KiB` after a live reply
+   arrived. Check whether the pump handles that without losing the
+   reply.
+6. **swarm-erj.17 — closed Dec 1.** `cryptography` was missing from
+   `~/.venvs/muse-core`, so SDK parts ran against a labelled stand-in.
+   Installed 50.0.2; seam now reports executor/fileops/description all
+   real; suite 64 passed, 1 skipped. Bead closure is with the leader.
+
+## 7. Verification criteria
+
+- `go run .` from a clean machine state reaches a linked, working TUI
+  with no manual steps beyond the wizard (token + phone Add Device).
+- `MUSE_LINK_TRANSPORT=real go run . --headless --prompt "hello"`
+  returns a real Muse reply, not mock, not an error.
+- Mock mode still works end to end for development without pairing.
+- Full test suites green for both components; pins proven by filtered
+  content comparison, never by tree-sha.
+- No env vars required to run the app in production.
+
+## 8. Tom-only steps
+
+These cannot be automated and stay with Tom:
+
+- Getting the SDK token (gadgets.muse.ai → Account → SDK tokens).
+  Note: Meta blocks Muse's own browsers from gadgets.muse.ai (org
+  policy block page, both cloud environments, Dec 1) — Tom uses his
+  own browser for this.
+- The phone side of pairing (Muse app → Developer mode → Add Device).
+- The token lives in `/home/bitnom/Code/muse-for-linux/.env` as
+  `MUSE_SDK_TOKEN` (gitignored, never committed).
+
+## 9. Non-goals
+
+- No official Meta Muse desktop app exists for Linux; this is a
+  community-built client, not a Meta product.
+- No proxying or bypassing of the Factory subscription into Pi, and no
+  pairing/token handling outside the wizard's secure storage.
+- No invented features: the app supports what the Linux Device SDK
+  supports, plus the ACP extensions already defined.
+
+## 10. Roadmap
+
+- **Done:** scaffold, SDK audits, backlog `.6`–`.21`, live-Link docs,
+  pairing, live Link proven.
+- **Now:** real-ask fix + durable state access + deps (section 6,
+  items 1–5).
+- **Next:** linking wizard + auto-install + TUI-drives-core packaging
+  (sections 3–5).
+- **Then:** UX pass against the official Muse app as reference;
+  whatever the SDK audits' P1s demand next.
