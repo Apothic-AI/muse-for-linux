@@ -15,7 +15,8 @@ import types
 
 import pytest
 
-from muse_core.link import LinkError, RealLinkTransport
+from muse_core.link import (MAX_STREAM_RECONNECTS, LinkError,
+                            RealLinkTransport)
 
 
 class HttpStreamError(ConnectionError):
@@ -215,6 +216,96 @@ async def test_a_stream_failure_with_no_reply_is_an_error_not_an_answer():
     assert "256 KiB" in str(raised.value)
     assert "subscription ended" not in str(raised.value)
     assert buffered(link, "chat-3") == []
+    assert session.subscribe_calls == 1  # an oversized event is not retried
+
+
+async def test_an_oversized_event_ends_the_stream_without_retrying():
+    """Read from the SDK: the failing stream is closed whole, so a retry
+    cannot recover the event that broke it — and the reply already read stays."""
+    def answer(session, session_id):
+        session.publish({"type": "event", "role": "assistant",
+                         "text": "first half"})
+        session.break_stream(ValueError("Muse chat event exceeds 256 KiB"))
+
+    session = StubLinkSession([StreamScript(live=True)], on_send=answer)
+    link = real_transport(session)
+
+    reply = await link.ask("hi", "chat-4", timeout_s=2)
+
+    assert reply == "first half"
+    await wait_for(lambda: link._subs["chat-4"].finished)
+    assert session.subscribe_calls == 1
+    assert "256 KiB" in str(link._subs["chat-4"].failure)
+    assert buffered(link, "chat-4") == ["first half"]
+    assert "256 KiB" in (await link.status()).detail
+
+
+async def test_a_refused_stream_with_no_reply_raises_and_is_not_retried():
+    """An HTTP refusal is a definite answer: LinkError, never a retry."""
+    def break_it(session, session_id):
+        session.break_stream(HttpStreamError(500))
+
+    session = StubLinkSession([StreamScript(live=True)], on_send=break_it)
+    link = real_transport(session)
+
+    with pytest.raises(LinkError) as raised:
+        await link.ask("hi", "chat-5", timeout_s=2)
+
+    assert "HTTP 500" in str(raised.value)
+    assert session.subscribe_calls == 1
+
+
+async def test_a_dropped_stream_reconnects_and_the_reply_arrives():
+    """A dropped connection is the one recoverable case: subscribe again."""
+    reply_event = {"type": "event", "role": "assistant",
+                   "text": "after the drop"}
+    session = StubLinkSession([
+        StreamScript(fail_after=ConnectionError("Muse connection ended")),
+        StreamScript(events=[reply_event], live=True),
+    ])
+    link = real_transport(session)
+
+    reply = await link.ask("hi", "chat-6", timeout_s=2)
+
+    assert reply == "after the drop"
+    assert session.subscribe_calls == 2
+    assert session.sent == [("hi", "chat-6")]
+    status = await link.status()
+    assert "reconnected" in status.detail
+    assert "reply stream ended" not in status.detail
+
+
+async def test_a_reply_received_before_a_drop_survives_the_reconnect():
+    """The caller gets the text it already has, not a replacement error."""
+    def answer(session, session_id):
+        session.publish({"type": "event", "role": "assistant",
+                         "text": "first half"})
+        session.break_stream(ConnectionError("Muse connection ended"))
+
+    session = StubLinkSession([StreamScript(live=True)], on_send=answer)
+    link = real_transport(session)
+
+    reply = await link.ask("hi", "chat-7", timeout_s=2)
+
+    assert reply == "first half"
+    await wait_for(lambda: session.subscribe_calls == 2)
+    assert buffered(link, "chat-7") == ["first half"]
+
+
+async def test_reconnects_are_bounded_and_then_the_reason_is_raised():
+    """Two more tries, then the caller is told why, never given a fake reply."""
+    session = StubLinkSession([
+        StreamScript(fail_after=ConnectionError("Muse connection ended"))
+        for _ in range(MAX_STREAM_RECONNECTS + 1)
+    ])
+    link = real_transport(session)
+
+    with pytest.raises(LinkError) as raised:
+        await link.ask("hi", "chat-8", timeout_s=5)
+
+    assert "ConnectionError" in str(raised.value)
+    assert "subscription ended" not in str(raised.value)
+    assert session.subscribe_calls == MAX_STREAM_RECONNECTS + 1
 
 
 class StubIdentity:

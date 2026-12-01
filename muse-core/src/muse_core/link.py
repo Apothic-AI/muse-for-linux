@@ -37,6 +37,12 @@ from .mockstore import MockChatStore
 
 MAX_HISTORY_EVENTS = 50  # SDK: history returns at most the newest 50 events
 SUBSCRIBE_PATH = "/chat/subscribe"  # SDK: LinkSession.subscribe_chat's path
+MAX_STREAM_RECONNECTS = 2  # bounded: a dropped chat stream gets two more tries
+STREAM_RECONNECT_DELAY_S = 0.25
+
+#: How a chat subscription's end has to be treated.
+RECOVERABLE = "recoverable"      # the stream dropped; another subscribe may open
+UNRECOVERABLE = "unrecoverable"  # Muse answered, or the protocol broke
 
 
 class LinkError(Exception):
@@ -473,6 +479,36 @@ def _stream_problem(exc: BaseException | None) -> str:
     return f"the reply stream failed ({type(exc).__name__})"
 
 
+def _classify_stream_failure(exc: BaseException) -> str:
+    """Whether a chat subscription's end can be recovered by subscribing again.
+
+    Read from the SDK, not guessed:
+
+    * ``subscribe_chat`` raises out of its ``async with stream_http(...)``
+      block, so that generator's ``finally`` resets and closes the HTTP
+      stream. The read loop is abandoned whole — there is never a
+      half-consumed stream left buffered to resume.
+    * ``chat_subscribed`` is cleared, but the ``opened`` event a caller passed
+      in is **not**: it stays set for the stream that produced it.
+    * ``/chat/subscribe`` is live-only with no backlog, so a fresh subscribe
+      starts at Muse's present, never at the event that was dropped.
+
+    An HTTP refusal (:class:`HttpStreamError`) and the SDK's own bounds
+    (``ValueError``: an event over 256 KiB, a protocol bound) are definite
+    answers about this stream — subscribing again cannot recover the event
+    that broke it, so they are unrecoverable. A dropped connection is the one
+    case where another subscribe can open a working stream.
+    """
+    if _http_status(exc) is not None:
+        return UNRECOVERABLE      # Muse answered the subscribe; retrying is a lie
+    if isinstance(exc, ValueError):
+        return UNRECOVERABLE      # oversized event / protocol bound
+    if isinstance(exc, (ConnectionError, OSError, TimeoutError,
+                        asyncio.IncompleteReadError)):
+        return RECOVERABLE        # the stream dropped under us
+    return UNRECOVERABLE          # unknown: do not guess in Muse's favour
+
+
 class _Subscription:
     """One chat's live subscription: did it open, and why did it end.
 
@@ -527,7 +563,8 @@ class RealLinkTransport(LinkTransport):
         self._subs: dict[str, _Subscription] = {}
         self._ask_locks: dict[str, asyncio.Lock] = {}
         self._sent: set[str] = set()       # chats a message has been sent to
-        self._stream_ended: str | None = None  # last stream failure, for status
+        self._stream_ended: str | None = None  # last terminal stream failure
+        self._stream_note: str | None = None   # last reconnect, for status
         self._started = False
 
     # -- lifecycle ------------------------------------------------------
@@ -703,22 +740,49 @@ class RealLinkTransport(LinkTransport):
         return sub
 
     async def _pump(self, sub: _Subscription, session) -> None:
-        """Buffer the chat's events. A stream failure is never an event."""
-        try:
-            async for event in session.subscribe_chat(sub.session_id,
-                                                      opened=sub.opened):
-                buf = self._buffers.setdefault(sub.session_id, [])
-                buf.append(event)
-                del buf[: -MAX_HISTORY_EVENTS:]
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            # Recorded on the subscription and in status — never appended to
-            # the reply buffer, where the reply loop would read it as Muse's
-            # answer. That lie is what this bead removes.
-            sub.error = exc
-            self._stream_ended = (_stream_problem(exc)
-                                  + f" (chat {sub.session_id})")
+        """Buffer the chat's events. A stream failure is never an event.
+
+        A failure is classified (:func:`_classify_stream_failure`): a dropped
+        stream is re-opened a bounded number of times, and everything else
+        ends the subscription with its reason recorded on it and in
+        :meth:`status` — while every event already received stays buffered.
+        """
+        attempts = 0
+        while True:
+            try:
+                async for event in session.subscribe_chat(sub.session_id,
+                                                          opened=sub.opened):
+                    if attempts:
+                        self._stream_note = (
+                            f"chat {sub.session_id}: reply stream reconnected "
+                            f"after {attempts} attempt(s)")
+                        self._stream_ended = None  # this stream works again
+                        attempts = 0
+                    buf = self._buffers.setdefault(sub.session_id, [])
+                    buf.append(event)
+                    del buf[: -MAX_HISTORY_EVENTS:]
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # Recorded on the subscription and in status — never appended
+                # to the reply buffer, where the reply loop would read it as
+                # Muse's answer. That lie is what this bead removes.
+                why = _stream_problem(exc)
+                if (_classify_stream_failure(exc) == RECOVERABLE
+                        and attempts < MAX_STREAM_RECONNECTS):
+                    attempts += 1
+                    self._stream_note = (
+                        f"chat {sub.session_id}: reply stream dropped ({why}); "
+                        f"reconnect {attempts}/{MAX_STREAM_RECONNECTS}")
+                    await asyncio.sleep(STREAM_RECONNECT_DELAY_S)
+                    continue
+                sub.error = exc
+                self._stream_ended = f"{why} (chat {sub.session_id})"
+                return
+            # Muse ended the stream itself: nothing to reuse, nothing to retry.
+            self._stream_ended = (f"Muse closed the reply stream "
+                                  f"(chat {sub.session_id})")
+            return
 
     async def _open_subscription(self, session_id: str, deadline: float,
                                  cancel: "asyncio.Event | None" = None,
@@ -767,6 +831,8 @@ class RealLinkTransport(LinkTransport):
             pass
         session = self._session
         detail = "live Link" if self._started else "real transport, not started"
+        if self._stream_note:
+            detail = f"{detail}; {self._stream_note}"
         if self._stream_ended:
             # A terminal stream failure is a transport fact the caller reads
             # here, not a buffer entry it mistakes for a reply.
