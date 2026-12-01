@@ -198,6 +198,27 @@ work as a deprecated fallback and warn once on stderr.
 is not already importable (the official ACP Python SDK, 0.8.1, cloned at
 `~/Code/acp-python`). Or install it once: `pip install -e ~/Code/acp-python`.
 
+### Build the artifact
+
+```sh
+python3 scripts/build_artifact.py
+# dist/muse_core-<version>-py3-none-any.whl  +  dist/manifest.json
+```
+
+The build fails rather than lying: the wheel's own METADATA version must equal
+`src/muse_core/version.py`, and its console script must point at
+`muse_core.__main__:main`. `manifest.json` carries `version`,
+`artifact_sha256`, `core_protocol`, `requires_python` and the exact
+`Requires-Dist` set — the values an installer checks before installing.
+
+`agent-client-protocol` is pinned `<1` in `pyproject.toml`: 1.0.0 removed
+`acp/helpers.py` (`text_block`, `update_agent_message`, …), so a wheel built
+against an unbounded spec installs and then cannot import.
+
+`tests/test_installed_package.py` proves the artifact is a real package: it
+builds the wheel, installs it into a throwaway venv, and runs `--version` and a
+mock headless conversation from that venv with the source tree off `sys.path`.
+
 ### Real mode also needs the gadget SDK
 
 Mock mode needs neither of these; real mode (the default) needs both.
