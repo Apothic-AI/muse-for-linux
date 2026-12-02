@@ -23,6 +23,7 @@ import (
 	"github.com/Apothic-AI/muse-tui/internal/acp"
 	"github.com/Apothic-AI/muse-tui/internal/chats"
 	"github.com/Apothic-AI/muse-tui/internal/supervisor"
+	"github.com/Apothic-AI/muse-tui/internal/wizard"
 )
 
 // Model is the TUI state.
@@ -146,6 +147,15 @@ type Model struct {
 	// so the card paths are testable without a process.
 	answerRequest func(id int, optionID string) error
 	cancelTurn    func() error
+
+	// The wizard (swarm-erj.57): the screen it is showing, whether the startup
+	// rule already opened it, the saved progress it resumed from, and the two
+	// facts S0 can state about this launch's state directory.
+	wizard           *wizardBlock
+	wizardAutoOpened bool
+	wizardDoc        *wizard.Document
+	stateDir         string
+	adapterProbe     wizard.AdapterProbe
 }
 
 type errMsg struct{ err error }
@@ -440,6 +450,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.quitting = true
 			return m, tea.Quit
 		case tea.KeyEsc:
+			if m.wizard != nil {
+				m.closeWizard()
+				return m, nil
+			}
 			// Esc cancels a pending overwrite before it can interrupt a prompt:
 			// nothing is in flight when the confirmation is waiting.
 			if plan := m.pendingWrite; plan != nil {
@@ -451,6 +465,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.cancelCmd()
 			}
 			return m, nil
+		case tea.KeyCtrlL:
+			// The design's shortcut for the wizard. It is an explicit request, so
+			// it opens even in mock and even when linked (it verifies, then offers
+			// re-pair rather than destroying a working pairing).
+			return m, m.linkCmd()
 		case tea.KeyCtrlN:
 			return m, m.newSessionCmd
 		case tea.KeyEnter:
@@ -631,6 +650,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.render()
 		return m, nil
+	case openWizardMsg:
+		m.openWizard(msg.step)
+		return m, nil
 	case extResultMsg:
 		label := m.styles.tool.Render(msg.title)
 		switch {
@@ -733,7 +755,21 @@ func (m Model) View() string {
 	if m.quitting {
 		return "Goodbye.\n"
 	}
-	return m.shellView()
+	return m.foldForTier(m.shellView())
+}
+
+// foldForTier is the shell's last step on the way to the terminal: at mono every
+// symbol the frame draws outside the glyph table - separators in prose, an em
+// dash, a box that a style rather than a line drew - becomes its ASCII form.
+//
+// It is a fold at the draw site, not a second copy of the copy: the strings keep
+// their typography, and the colour tiers are untouched. The glyph table still
+// owns everything that carries state; this owns the punctuation between it.
+func (m Model) foldForTier(view string) string {
+	if m.motion.Tier() != TierMono {
+		return view
+	}
+	return monoText(view)
 }
 
 func (m *Model) render() {
@@ -779,6 +815,8 @@ func (m Model) runSlash(text string) tea.Cmd {
 /info             device.info — musegadget identity and pairing state
 /doctor           device.doctor — setup checks and troubleshooting
 /raw <name>       a reply as the core sent it — developer view, not a surface
+/link             open the linking wizard — check the machine, pair a gadget
+                  mock mode rehearses the whole flow and proves the app, not the gadget
 /history          newest events for this chat (≤ 50)
 /logs             the core's own stderr tail — diagnostics, not Muse
 /run <cmd>        system.run — run a shell command here
@@ -793,6 +831,9 @@ func (m Model) runSlash(text string) tea.Cmd {
 	case "new":
 		return m.newSessionCmd
 	case "health":
+		// swarm-erj.54's decoder: one reply layer for every device command, so
+		// /health and the Devices panel read the same payload through the same
+		// decoder instead of each formatting it (swarm-erj.33 resolves here).
 		return m.extRender(deviceHealthMethod, nil, "health", healthReply)
 	case "status":
 		return m.extRender(linkStatusMethod, nil, "link status", statusReply)
@@ -802,6 +843,8 @@ func (m Model) runSlash(text string) tea.Cmd {
 		return m.extRender(deviceDoctorMethod, nil, "doctor", doctorReply)
 	case "raw":
 		return m.rawCmd(args)
+	case "link":
+		return m.linkCmd()
 	case "logs":
 		return func() tea.Msg {
 			return extResultMsg{
@@ -849,6 +892,7 @@ const (
 
 const (
 	// inputHint is the input placeholder while no confirmation is pending.
+	// No ellipsis: it is prose, not truncation, and mono may not draw U+2026.
 	inputHint = "Message Muse  ( /help for commands )"
 
 	fileWriteMethod = "_ai.apothic/muse/device/file_write"
