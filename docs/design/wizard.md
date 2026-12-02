@@ -92,9 +92,9 @@ re-pair, it does not destroy a working pairing without an explicit confirmation.
 
 ## 3. State machine
 
-Six user-visible steps plus two internal gates. Order follows `planning.md` §4;
-the elevation gate is an attribute of the steps that need it, not a step the user
-sees twice.
+Six numbered user-visible steps, then verification and done (both unnumbered), plus
+one internal gate. Order follows `planning.md` §4; the elevation gate is an
+attribute of the steps that need it, not a step the user sees twice.
 
 | ID | Step | Depends on | Can be skipped on resume when | Cancellable | Mock form |
 | --- | --- | --- | --- | --- | --- |
@@ -481,7 +481,7 @@ This is the step that makes the wizard's promise real, so it is the strictest.
 - **Screen (in flight)**
 
   ```
-  ✦ muse   link: real · registered                  step 7 of 7 · first message
+  ✦ muse   link: real · registered                  first message
   ────────────────────────────────────────────────────────────────────────────
   Saying hello to Muse.
 
