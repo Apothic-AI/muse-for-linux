@@ -802,9 +802,12 @@ func (m Model) runSlash(text string) tea.Cmd {
 	case "new":
 		return m.newSessionCmd
 	case "health":
-		return m.ext("_ai.apothic/muse/device/health", nil, "health")
+		// Not m.ext: /health answers "is this machine healthy", and the envelope is
+		// not an answer. It renders the Devices panel's own field list, so the
+		// command and the panel cannot disagree (swarm-erj.33).
+		return m.extRender("_ai.apothic/muse/device/health", nil, "health", m.healthBody)
 	case "status":
-		return m.ext("_ai.apothic/muse/link/status", nil, "link status")
+		return m.extRender("_ai.apothic/muse/link/status", nil, "link status", m.linkStatusBody)
 	case "info":
 		return m.extRender(deviceInfoMethod, nil, "info", cliRender("info"))
 	case "doctor":
@@ -1346,6 +1349,55 @@ func jsonBody(out map[string]any) (string, error) {
 		return "", err
 	}
 	return string(pretty), nil
+}
+
+// healthBody renders device.health as the fields /health was asked for, through
+// the Devices panel's own renderer. The payload is where the numbers live; a
+// reply with no payload is passed through unchanged so an unexpected shape is
+// still visible rather than silently emptied.
+func (m Model) healthBody(out map[string]any) (string, error) {
+	payload := out
+	if p, ok := out["payload"].(map[string]any); ok {
+		payload = p
+	}
+	s := &Surfaces{tier: m.motion.Tier()}
+	return panelText(s.healthLines(payload)), nil
+}
+
+// linkStatusBody is the same for link/status: transport, pairing, registration,
+// the Muse name and node id, and the core's own detail sentence.
+func (m Model) linkStatusBody(out map[string]any) (string, error) {
+	yesNo := func(key string) string {
+		v, _ := DeviceField(out, key)
+		if b, ok := v.(bool); ok {
+			if b {
+				return "yes"
+			}
+			return "no"
+		}
+		return "not reported"
+	}
+	lines := []panelLine{
+		fieldLine("transport", orNotReported(deviceString(out, "transport"))),
+		fieldLine("paired", yesNo("paired")),
+		fieldLine("registered", yesNo("registered")),
+		fieldLine("muse", orNotReported(deviceString(out, "muse_name"))),
+		fieldLine("node id", orNotReported(deviceString(out, "node_id"))),
+		fieldLine("detail", orNotReported(deviceString(out, "detail"))),
+	}
+	return panelText(lines), nil
+}
+
+// panelText is panel lines as plain text: the label column and its value, with no
+// style, for a reply that goes into the transcript.
+func panelText(lines []panelLine) string {
+	var b strings.Builder
+	for _, ln := range lines {
+		b.WriteString(ln.prefix)
+		b.WriteString(ln.text)
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // keyAction is what a key press means for the session.
