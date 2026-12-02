@@ -176,3 +176,12 @@ So treat green as a floor. When a guard is written, write down what it cannot se
 its own limit in its comment (a fact containing a full stop would satisfy it early; the journal's facts are
 integers). A guard whose blind spot is written down is a guard; one whose blind spot is assumed away is a
 hopefully-placed assertion with a good red proof.
+**A red proof's own instrument can lie.** Both of these happened inside one bead (`swarm-lln6`), and
+both were caught only by insisting the mutation actually fail:
+
+- The planted orphan was `sleep 30 <stateDir>`, which exits instantly because `sleep` rejects a second
+  operand — so the scan found nothing and the clause *passed*. The plant is now
+  `sh -c 'sleep 30' <stateDir>`, which survives with the needle in argv. A plant that dies before the
+  check is a negative assertion satisfied by absence (rule 9) wearing a mutation's clothes.
+- A `git checkout` of the double reverted the uncommitted work it was meant to be proving. Commit before
+  mutating, and keep a copy; a red proof that can destroy the thing it proves is an instrument risk.
