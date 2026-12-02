@@ -405,6 +405,26 @@ choosing different roots for the same launch today).
 `--version` on both binaries prints `name semver protocol`, so a bug report can carry
 it without a second command.
 
+**The same environment verifies and runs (swarm-7jr2).** A staged core is checked by
+running its `--version` before it may become `current`, and that check must run under
+the **child's** environment — `coreinstall.VerifyEnv`, built by `lifecycle.ChildEnv` —
+not the caller's. Three environments once decided this one fact: the release build
+installed dependencies with the builder's `PATH`, coreinstall verified with the
+caller's, and the app spawned with `FixedPATH`. On one machine that made a tree pass
+verification under python 3.14 and exit 78 under `/usr/bin:/bin`, so the app reported a
+release it had just accepted as "muse-core isn't installed yet".
+
+A verifier whose environment differs from the runtime decides a different fact, and it
+fails in both directions: it refuses a tree the app would run, or — worse — accepts one
+that dies at launch, where the fault then looks like a broken install rather than a
+build. Verification is therefore not a separate opinion about the artifact; it is the
+same launch, performed once, early.
+
+And when the launcher refuses, the person is shown **its sentence**, not the exit code:
+`muse-core: this core was built for python 3.14 and this machine has python 3.13.
+[reinstall]: reinstall Muse, or install python 3.14.` The launcher writes that to
+stderr, so the probe reads stderr; `exit status 78` names nothing a person can act on.
+
 ### 6.4 `env -i` acceptance, concretely
 
 ```
