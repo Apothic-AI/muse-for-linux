@@ -426,6 +426,27 @@ Both still match `ErrCorrupt`, which remains the umbrella for a caller that only
 "this record cannot be trusted". `ErrCorrupt` is returned directly only when the file
 cannot be **read** at all — neither a version fact nor damage, and calling unread bytes
 "damaged" would claim knowledge of contents nobody saw.
+
+**Starting over archives the record (swarm-ca6x).** The remedy is a class of its own,
+`JournalUnusable`, and its action is `ResetJournal`: the journal is **renamed** to a
+timestamped `.reset` sibling, never unlinked, and an earlier archive is never
+overwritten, so two resets leave two records. The install record is the evidence of what
+was done on this machine; a person pressing "start the install over" must still be able
+to read what it said. A run then starts from nothing, which is what the button promises,
+and nothing else in the state root moves.
+
+The words are the catalogue's, not the screen's. `KindLabel` is the one place an action
+is named, `JournalFailureFor(err)` returns the sentence and the action together, and each
+remedy's label is produced by `RemedyFor` — so a screen chooses how to draw, never what to
+say. That closes the defect this section was written about: a screen had wired "start the
+install over" to `DeleteCacheEntry`, an action that removes a download cache entry and
+would have left the damaged record exactly where it was.
+
+The unreadable case offers **no action at all**, and the catalogue says so rather than
+inventing one: the bytes were never seen, so there is nothing to archive, reset or delete,
+and no button this build can honestly offer. The sentence names the file (the screen
+appends `provision.Path`, which is a fact rather than prose), and `Validate` allows an
+empty remedy list for this one class only.
 ### 4.2 What the user sees
 
 Each step emits `progressMsg{step, done, total, detail}`; the TUI renders a step list
