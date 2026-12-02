@@ -187,16 +187,14 @@ func TestStateRolesMatchShellPalette(t *testing.T) {
 }
 
 // TestNoColourLiteralsOutsideTokens is the anti-drift guard: a colour number may
-// only be written in tokens.go. The two exceptions are named, owned by other
-// lanes this tranche, and carried by a migration bead — an allowlist with a bead
-// id, not a silent skip.
+// only be written in tokens.go. One exception is left, named and owned by another
+// lane this tranche — an allowlist with a bead id, not a silent skip. surfaces.go
+// came off it with swarm-erj.71.
 func TestNoColourLiteralsOutsideTokens(t *testing.T) {
 	migrating := map[string]string{
 		// The shell's palette data table (chrome steps). Folds into tokens.go
 		// when the shell lane is free; see the migration sub-bead.
 		"theme.go": "shell chrome palette, migration filed",
-		// Stray styles in the surfaces file, owned by the surfaces bead.
-		"surfaces.go": "surfaces styles, migration filed",
 	}
 	literal := "lipgloss.Color("
 	entries, err := os.ReadDir(".")
