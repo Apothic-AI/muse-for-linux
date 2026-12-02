@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -73,6 +75,24 @@ func main() {
 		fatal(err)
 	}
 
+	// The live core, for the interrupt handler. It cannot read a local variable:
+	// a restart replaces the client, and an interrupt must stop whichever core is
+	// running now.
+	var live coreHandle
+
+	// An interrupt must take the core with it. The child is in its own process
+	// group, so nothing else would stop it, and a handler is the only code that
+	// runs on the way out of a read blocked in the handshake.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-signals
+		if c := live.get(); c != nil {
+			c.Interrupt()
+		}
+		os.Exit(130)
+	}()
+
 	// The core is resolved, validated and told how to run by argument. The
 	// child gets an allowlisted environment, never this process's own: the
 	// variables that used to select the transport and the state root are gone,
@@ -128,6 +148,7 @@ func main() {
 		fatal(fmt.Errorf("could not start %s (%s): %w", resolved.Path, resolved.Source, err))
 	}
 	defer client.Close()
+	live.set(client)
 
 	init, err := client.Initialize()
 	if err != nil {
@@ -221,6 +242,7 @@ func main() {
 				}
 				return nil, "", wrapped
 			}
+			live.set(c)
 			if _, err := c.Initialize(); err != nil {
 				_ = c.Close()
 				// A wedged core is usually transient and is exactly what the budget
@@ -355,6 +377,24 @@ func linkStatus(client *acp.Client) (paired bool, museName string) {
 	paired, _ = out["paired"].(bool)
 	museName, _ = out["muse_name"].(string)
 	return paired, museName
+}
+
+// coreHandle is the currently running core, shared with the signal handler.
+type coreHandle struct {
+	mu sync.Mutex
+	c  *acp.Client
+}
+
+func (h *coreHandle) set(c *acp.Client) {
+	h.mu.Lock()
+	h.c = c
+	h.mu.Unlock()
+}
+
+func (h *coreHandle) get() *acp.Client {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.c
 }
 
 func fatal(err error) {
