@@ -962,7 +962,7 @@ func (s *Surfaces) devicesLines(sf surface) []panelLine {
 	default:
 		// The values are drawn first and the failed refresh is stated after them:
 		// a stale number with its reason beats a blank panel.
-		lines = append(lines, healthLines(s.devices.health)...)
+		lines = append(lines, s.healthLines(s.devices.health)...)
 		if s.devices.healthErr != nil {
 			lines = append(lines, panelLine{text: "", style: muted})
 			lines = append(lines, s.boxLines(
@@ -976,7 +976,7 @@ func (s *Surfaces) devicesLines(sf surface) []panelLine {
 
 // healthLines renders the device.health payload field by field. A field the core
 // did not report says so; nothing is substituted for it.
-func healthLines(h map[string]any) []panelLine {
+func (s *Surfaces) healthLines(h map[string]any) []panelLine {
 	lines := []panelLine{fieldLine("hostname", orNotReported(deviceString(h, "hostname")))}
 	lines = append(lines, fieldLine("version", orNotReported(deviceString(h, "version"))))
 	if secs, ok := deviceNumber(h, "uptime_s"); ok {
@@ -992,7 +992,7 @@ func healthLines(h map[string]any) []panelLine {
 	lines = append(lines, fieldLine("memory", memoryPair(h)))
 	lines = append(lines, fieldLine("disk", sizePair(h, "disk_gb", "GB")))
 	if c, ok := numberFloat(mustField(h, "temperature_c")); ok {
-		lines = append(lines, fieldLine("temperature", fmt.Sprintf("%.1f °C", c)))
+		lines = append(lines, fieldLine("temperature", fmt.Sprintf("%.1f%s", c, s.degreeUnit())))
 	} else {
 		lines = append(lines, fieldLine("temperature", "not reported"))
 	}
@@ -1021,7 +1021,7 @@ func (s *Surfaces) settingsLines(sf surface) []panelLine {
 		lines = append(lines, fieldLine("muse", "— none: no Muse is paired"))
 	}
 	if s.facts.SessionID != "" {
-		lines = append(lines, fieldLine("session", shortID(s.facts.SessionID)+"…"))
+		lines = append(lines, fieldLine("session", shortID(s.facts.SessionID)+s.ellipsis()))
 	}
 
 	lines = append(lines, panelLine{text: "", style: muted})
@@ -1316,6 +1316,23 @@ func humanUptime(seconds int) string {
 	default:
 		return fmt.Sprintf("%dm", minutes)
 	}
+}
+
+// ellipsis is the truncation mark for this tier. The glyph table already carries
+// "…" and its "..." fallback, so the panel asks for it rather than pasting the
+// unicode form into a sentence (the defect class swarm-mueb found).
+func (s *Surfaces) ellipsis() string {
+	return s.chrome.glyphs.Text(GlyphEllipsis)
+}
+
+// degreeUnit is the temperature unit in the form the tier can draw. The degree
+// sign is copy rather than a state glyph, so it is not in the fold table: mono
+// prints "C" and says what it means without a symbol a dumb terminal mangles.
+func (s *Surfaces) degreeUnit() string {
+	if s.tier == TierMono {
+		return " C"
+	}
+	return " °C"
 }
 
 // monoProse folds a sentence to ASCII for the mono tier and leaves it alone at

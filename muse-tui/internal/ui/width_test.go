@@ -5,8 +5,6 @@ package ui
 // labels keep both ends, and no rendered line is ever wider than the terminal.
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -227,29 +225,6 @@ func TestResizeKeepsNewestMessageVisible(t *testing.T) {
 	m = sized(t, m, 80, 24)
 	if !strings.Contains(plain(m.View()), marker) {
 		t.Fatalf("the newest message went off-screen after reflow:\n%s", plain(m.View()))
-	}
-}
-
-// checkGolden compares s against testdata/<name>, writing it when UPDATE_GOLDEN
-// is set.
-func checkGolden(t *testing.T, name, got string) {
-	t.Helper()
-	path := filepath.Join("testdata", name)
-	if os.Getenv("UPDATE_GOLDEN") != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-			t.Fatalf("write %s: %v", path, err)
-		}
-		return
-	}
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s (run with UPDATE_GOLDEN=1 to create it): %v", path, err)
-	}
-	if got != string(want) {
-		t.Errorf("%s does not match its golden:\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
 	}
 }
 

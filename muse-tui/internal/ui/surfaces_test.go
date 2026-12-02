@@ -3,8 +3,6 @@ package ui
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -44,47 +42,52 @@ func railKey(key rune) tea.KeyMsg {
 
 // flatten is a panel rendered as one line: wrapping, box borders and styles
 // removed, so a sentence can be checked for whatever width the panel chose.
+// flatten is a panel rendered as one line: wrapping, box borders and styles
+// removed, so a sentence can be checked for whatever width the panel chose.
+//
+// Only border POSITIONS are stripped - the leading and trailing run of border
+// cells that draws the box, and a line that is nothing but a rule. A border rune
+// inside the text is left alone. It used to blank every border rune anywhere,
+// which made a literal pipe in prose invisible to every assertion in this file;
+// that blind spot is what flattenKeepsAPipeInsideProse now pins down.
 func flatten(view string) string {
 	var b strings.Builder
-	for _, r := range view {
-		switch r {
-		case '│', '|', '╭', '╮', '╰', '╯', '─', '╴', '╵':
-			b.WriteRune(' ')
-		default:
-			b.WriteRune(r)
+	for _, line := range strings.Split(view, "\n") {
+		trimmed := strings.TrimLeftFunc(line, isBorderRune)
+		trimmed = strings.TrimRightFunc(trimmed, isBorderRune)
+		if trimmed == "" {
+			// A rule, a blank line, or the empty inside of a box.
+			b.WriteString(" ")
+			continue
 		}
+		b.WriteString(trimmed)
+		b.WriteString(" ")
 	}
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
-// legacyGolden is the surfaces family's pre-harness recorder, kept only until the
-// rest of testdata/surfaces/ moves onto frame (swarm-erj.55). It still holds a frame
-// under testdata/surfaces/ and compares with a stripped trailing newline - the
-// layout the harness replaces - but it already reads UPDATE_GOLDEN the harness's
-// way, so "0" is refused here too instead of silently re-recording.
-//
-// TODO(swarm-erj.55): migrate the remaining surfaces frames and delete this function
-// together with testdata/surfaces/.
-func legacyGolden(t *testing.T, name, got string) {
-	t.Helper()
-	path := filepath.Join("testdata", "surfaces", name+".golden")
-	if goldenModeNow(t) == goldenWrite {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatalf("golden: %v", err)
-		}
-		if err := os.WriteFile(path, []byte(got+"\n"), 0o644); err != nil {
-			t.Fatalf("golden: %v", err)
-		}
-		fmt.Printf("golden %s: %d lines, legacy layout, rewritten\n", path, strings.Count(got, "\n")+1)
-		return
+// isBorderRune reports whether r draws a box edge: the rounded box, the ASCII
+// box a mono frame uses, and the panel's rule.
+func isBorderRune(r rune) bool {
+	switch r {
+	case '│', '|', '╭', '╮', '╰', '╯', '─', '╴', '╵', '┌', '┐', '└', '┘',
+		'+', '-', ' ':
+		return true
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("golden: %v (run with UPDATE_GOLDEN=1 to create it)", err)
+	return false
+}
+
+// TestFlattenKeepsAPipeInsideProse: flatten strips border positions, not border
+// runes anywhere. It used to blank every '|' in the frame, so "fine | grained"
+// became "fine grained" and an assertion reading that sentence could not tell the
+// two apart. The blind spot is the assertion's, not the renderer's.
+func TestFlattenKeepsAPipeInsideProse(t *testing.T) {
+	got := flatten("│ fine | grained │\n│ second, plain │")
+	if !strings.Contains(got, "fine | grained") {
+		t.Fatalf("flatten blanked a pipe inside prose: %q", got)
 	}
-	want := strings.TrimRight(string(raw), "\n")
-	if got != want {
-		t.Fatalf("panel %s changed.\n--- want ---\n%s\n--- got ---\n%s", name, want, got)
+	if strings.Contains(got, "│") {
+		t.Fatalf("flatten left a box edge behind: %q", got)
 	}
 }
 
@@ -223,20 +226,25 @@ func TestEmptyAndUnavailableAreDifferent(t *testing.T) {
 	}
 }
 
-// One golden per surface per state. The "empty" shape is what a surface looks like
-// once a source exists and returns nothing; the "unavailable" shape is what every
-// unsupplied surface shows today.
+// One frame per surface per state, drawn at mono: the panels are what a dumb
+// terminal sees, so the tier's ASCII contract is checked on every one of them. The
+// "empty" shape is what a surface looks like once a source exists and returns
+// nothing; the "unavailable" shape is what every unsupplied surface shows today.
 func TestSurfaceGoldens(t *testing.T) {
 	for _, sf := range surfaceList {
 		if sf.gap == "" {
 			continue
 		}
-		s := testSurfaces(mockFacts())
+		s := testSurfacesMono(mockFacts())
 		s.Open(sf.id)
-		legacyGolden(t, string(sf.id)+"-unavailable", s.View())
+		frame(t, TierMono, 72, string(sf.id)+"-unavailable", func(Tokens, Glyphs, Motion) []string {
+			return splitView(s.View())
+		})
 
 		s.Supply(sf.id, nil)
-		legacyGolden(t, string(sf.id)+"-empty", s.View())
+		frame(t, TierMono, 72, string(sf.id)+"-empty", func(Tokens, Glyphs, Motion) []string {
+			return splitView(s.View())
+		})
 	}
 
 	// Devices: loading (the read is in flight), mock, real and failed. Opening the
@@ -246,24 +254,30 @@ func TestSurfaceGoldens(t *testing.T) {
 	s.Open(SurfaceDevices)
 	frame(t, TierMono, 72, "devices-loading", func(Tokens, Glyphs, Motion) []string { return splitView(s.View()) })
 
-	mockRead := testSurfaces(mockFacts())
+	mockRead := testSurfacesMono(mockFacts())
 	mockRead.Open(SurfaceDevices)
 	mockRead.Apply(devicesMsg{status: mockStatus(t)})
-	legacyGolden(t, "devices-mock", mockRead.View())
+	frame(t, TierMono, 72, "devices-mock", func(Tokens, Glyphs, Motion) []string {
+		return splitView(mockRead.View())
+	})
 
-	realRead := testSurfaces(realFacts())
+	realRead := testSurfacesMono(realFacts())
 	realRead.Open(SurfaceDevices)
 	realRead.Apply(devicesMsg{status: realStatus(t)})
-	legacyGolden(t, "devices-real", realRead.View())
+	frame(t, TierMono, 72, "devices-real", func(Tokens, Glyphs, Motion) []string {
+		return splitView(realRead.View())
+	})
 
 	failedRead := testSurfacesMono(mockFacts())
 	failedRead.Open(SurfaceDevices)
 	failedRead.Apply(devicesMsg{status: failedStatus(t)})
 	frame(t, TierMono, 72, "devices-error", func(Tokens, Glyphs, Motion) []string { return splitView(failedRead.View()) })
 
-	settings := testSurfaces(mockFacts())
+	settings := testSurfacesMono(mockFacts())
 	settings.Open(SurfaceSettings)
-	legacyGolden(t, "settings", settings.View())
+	frame(t, TierMono, 72, "settings", func(Tokens, Glyphs, Motion) []string {
+		return splitView(settings.View())
+	})
 }
 
 // The Devices panel is the one that must show live truth: transport, pairing,

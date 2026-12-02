@@ -8,7 +8,6 @@ package ui
 // here needs an edit. If someone types a count into a frame, this fails.
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -136,18 +135,20 @@ func TestStepFrameHeightDoesNotDependOnTheStep(t *testing.T) {
 	}
 }
 
-// TestWizardFrameGolden records step 1 and step 6 at mono and 256, so a change to
-// either package is reviewable as a diff of the whole screen.
+// TestWizardFrameGolden records step 1 and step 6 at mono and 256 through the
+// shared recorder, so a change to either package is reviewable as a diff of the
+// whole screen. The tier is the directory and the step is the name.
 func TestWizardFrameGolden(t *testing.T) {
 	for _, tier := range []Tier{TierMono, Tier256} {
-		tok, g, mo := NewTokens(tier, Dark), GlyphsFor(tier), NewMotion(tier, false)
 		for i, id := range []wizard.StepID{wizard.Readiness, wizard.Register} {
 			st, ok := wizard.StepFor(id)
 			if !ok {
 				t.Fatalf("%s is not in the route", id)
 			}
-			got := strings.Join(seamFrame(tok, g, mo, st, 80), newline)
-			checkGolden(t, filepath.Join("wizard", tier.String()+"-step-"+strconv.Itoa(i+1)+".golden"), got)
+			name := "wizard-step-" + strconv.Itoa(i+1)
+			frame(t, tier, 80, name, func(tk Tokens, g Glyphs, mo Motion) []string {
+				return seamFrame(tk, g, mo, st, 80)
+			})
 		}
 	}
 }

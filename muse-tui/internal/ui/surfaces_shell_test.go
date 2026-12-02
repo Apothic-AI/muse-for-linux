@@ -304,7 +304,7 @@ func TestGoldenDevicesInTheShell(t *testing.T) {
 	m = withDevices(t, m, devicesSource(t, mockHealth()))
 	m, cmd := press(t, m, altKey('d'))
 	m = deliver(t, m, cmd)
-	legacyGolden(t, "shell-devices", trimmed(m.View()))
+	frame(t, Tier256, 100, "shell-devices", func(Tokens, Glyphs, Motion) []string { return splitView(trimmed(m.View())) })
 }
 
 // A failed first read: the reason, and no rows standing in for a device.
@@ -323,5 +323,5 @@ func TestGoldenDevicesFirstReadFailure(t *testing.T) {
 func TestGoldenFeedUnavailableInTheShell(t *testing.T) {
 	m := sized(t, fixtureTier(t, Tier256, "chat-main-1", goldenEntries()), 100, 14)
 	m, _ = press(t, m, altKey('f'))
-	legacyGolden(t, "shell-feed-unavailable", trimmed(m.View()))
+	frame(t, Tier256, 100, "shell-feed-unavailable", func(Tokens, Glyphs, Motion) []string { return splitView(trimmed(m.View())) })
 }
