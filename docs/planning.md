@@ -15,12 +15,12 @@ The UX bar is the official Muse app, and the goal is a nearly 1:1 TUI replica of
 ## 2. What exists today
 
 Monorepo: `Apothic-AI/muse-for-linux` (`/home/bitnom/Code/muse-for-linux`
-on vici), git-subrepo monorepo. Main `02b1401` (the parent of this doc commit).
+on vici), git-subrepo monorepo. Main `3cefc63` (the parent of this doc commit).
 
 | Component | Repo | Pin | Tests |
 | --- | --- | --- | --- |
-| muse-core | `Apothic-AI/muse-core` | `443f405` | 180 passed |
-| muse-tui | `Apothic-AI/muse-tui` | `09e5fd0` | 11 packages, 527 test functions |
+| muse-core | `Apothic-AI/muse-core` | `1e00ee3` | 180 passed |
+| muse-tui | `Apothic-AI/muse-tui` | `73f1411` | 11 packages, 574 test functions |
 
 - **Real mode works end to end** — and both live transports are proven,
   not inferred: the direct Link (`.22`/`.24`/`.67`, section 7) and the
