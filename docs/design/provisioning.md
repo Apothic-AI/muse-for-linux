@@ -139,9 +139,11 @@ supplies them, not the user (`lifecycle.md` §6.3).
   optional, and its absence means §4(d) obligations do not apply).
 
 **Bundling is therefore permitted**, with the standard obligations: ship the licence
-text verbatim, and mark modified files. We intend **no modifications**, so §4(b) does
-not trigger; if a bundled file is ever patched, the patch goes in `PROVENANCE.json`
-with the reason and a diff.
+text verbatim, and mark modified files. §4(b) **does** trigger: `swarm-erj.76` patches
+one bundled file (`musegadget/executor.py` - the Link import moved into the one
+function that uses it, see §2.2), so that file is marked in `PROVENANCE.json` with
+the reason, the upstream digest, the patched digest and the diff, and the seam fails
+a patch it was not told about.
 
 ### 2.2 What is actually bundled — a subset, not the SDK
 
