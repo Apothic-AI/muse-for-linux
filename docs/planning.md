@@ -15,12 +15,12 @@ The UX bar is the official Muse app, and the goal is a nearly 1:1 TUI replica of
 ## 2. What exists today
 
 Monorepo: `Apothic-AI/muse-for-linux` (`/home/bitnom/Code/muse-for-linux`
-on vici), git-subrepo monorepo. Main `7b48009` (the parent of this doc commit).
+on vici), git-subrepo monorepo. Main `02b1401` (the parent of this doc commit).
 
 | Component | Repo | Pin | Tests |
 | --- | --- | --- | --- |
 | muse-core | `Apothic-AI/muse-core` | `443f405` | 180 passed |
-| muse-tui | `Apothic-AI/muse-tui` | `e0e63d1` | 11 packages, 430 test functions |
+| muse-tui | `Apothic-AI/muse-tui` | `09e5fd0` | 11 packages, 527 test functions |
 
 - **Real mode works end to end** — and both live transports are proven,
   not inferred: the direct Link (`.22`/`.24`/`.67`, section 7) and the
@@ -352,7 +352,28 @@ These cannot be automated and stay with Tom:
 - No invented features: the app supports what the Linux Device SDK
   supports, plus the ACP extensions already defined.
 
-## 11. Roadmap
+## 11. What v1 does not prove
+
+A claim this document makes is only worth the sentence proving it, so the honest limits are
+listed here rather than left to be discovered. Each one is a thing the space has NOT shown, and
+none of them is upgraded by anything that has merged since.
+
+| Not proven | Why, and where the work lives |
+| --- | --- |
+| **A live first run** | Needs a paired gadget. `musegadget pair` and the phone side are Tom's alone, so the wizard's pairing, registration and verification screens have no live result. `TestCleanEnvProvisionReal` is a skip that every plain run reports; swipe it and the real half is unproven rather than green. |
+| **The polkit dialog actually appearing** | There is no desktop polkit agent on the build machine. What is proven is the app's behaviour for every documented outcome (declined, no agent, exit 78) — not the OS dialog. This stays attached to `.48` and must not be described as "privileged install works". |
+| **A live P3 (the SDK service install)** | Same reason: it runs through polkit. The journal's blocked/resume logic is proven; the install itself has never run on a real machine. |
+| **Muse Spaces, Feed, Ideas, Goals, Library** | The Link exposes no read for any of them (`swarm-72k`, sentinel test armed). The app says so in each panel, with the bead that would close it, instead of rendering an empty list. |
+| **Voice notes, chat history over the socket** | `swarm-931`, an upstream ask on the SDK's socket protocol. Until it lands, direct Link stays an explicit fallback for voice. |
+| **A pointer path** | The shell is keyboard-first and no surface installs a mouse handler — a decision, not an oversight (`swarm-iocg` records it and requires a guard that keeps it true). |
+| **A core that wedges without exiting** | Crash detection is exit-based; a core that stops answering while alive is not detected. The bounded handshake and the health ping narrow it, they do not close it. |
+| **Live-Link behaviour under a real gadget's quirks** | Both live transports were proven against the paired device on `vici` on Dec 1, which is evidence about that device, not a compatibility claim for others. |
+
+The rule behind this table: an absence becomes a **failing sentinel test** or a **named gap**, never a
+deletion and never a guess. The two walls and the debt ratchet exist for the same reason — a gate
+nobody runs is decoration.
+
+## 12. Roadmap
 
 - **Done:** scaffold, SDK audits, backlog `.6`–`.21`, live-Link docs,
   pairing, live Link proven.
