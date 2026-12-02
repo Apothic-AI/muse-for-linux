@@ -210,3 +210,9 @@ that clause, not about the file. `swarm-z1hj`'s tolerance fix exposed the siblin
 left the test GREEN — so the file's headline promise could move exactly as silently as the one just fixed. The
 clause that stayed honest was the one rewritten an hour earlier, which is the tell: the shape you just learned
 to look for is the shape to look for everywhere it appears.
+**Sharpen it: the test is not "does a clause read a constant" but "does it read the SOURCE OF THE PROMISE it is
+asserting".** The sweep that fixed `resume_expiry_test.go`'s two boundaries left four other time values alone
+deliberately, and the distinction is the deliverable: "a second ahead (clock slew)" is a literal that means
+"plenty inside the tolerance" — coupling it to `VerifiedFutureTolerance` would be the same mistake in reverse,
+since the example would move with the boundary it exists to stay inside. Example values may read nothing and be
+correct; a boundary must be written down. Sweeping a rule means deciding that for each site, not matching text.
