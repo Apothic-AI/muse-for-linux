@@ -9,11 +9,11 @@ package ui
 // file reads the environment, so "which tier did go test happen to detect" can
 // never decide what a golden contains.
 //
-// Recording is checkGolden's (width_test.go): UPDATE_GOLDEN=1 writes, unset
-// compares. There is one switch, and this file does not add a second.
+// Recording is the shared recorder's (golden_support_test.go): UPDATE_GOLDEN=1
+// writes, unset compares, and any other value is an error. There is one switch,
+// and this file does not add a second.
 
 import (
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -85,25 +85,19 @@ func componentFixtures() []componentFixture {
 	}
 }
 
-// TestComponentGoldens records and compares the named frames.
+// TestComponentGoldens records and compares the named frames through the shared
+// recorder. The width ceiling and the mono escape check this test used to make
+// inline are the recorder's now: it refuses an over-wide frame and names the rune
+// and line of anything above 0x7F at tier=mono.
+//
+// The clock is pinned first, so a frame cannot depend on when the test ran: every
+// fixture is frame 0.
 func TestComponentGoldens(t *testing.T) {
 	for _, f := range componentFixtures() {
 		for _, tier := range []Tier{TierMono, Tier256} {
-			tok, g, mo := NewTokens(tier, Dark), GlyphsFor(tier), NewMotion(tier, false)
-			// Pin the clock: every fixture is frame 0, so a golden cannot depend on
-			// when the test ran.
-			mo = mo.Tick(fixedNow())
-			lines := f.render(tok, g, mo, 80)
-			got := strings.Join(lines, "\n")
-			for i, ln := range strings.Split(got, "\n") {
-				if w := ansi.StringWidth(ln); w > 80 {
-					t.Errorf("%s/%v: line %d is %d cells wide", f.name, tier, i, w)
-				}
-			}
-			if tier == TierMono && strings.ContainsRune(got, 0x1b) {
-				t.Errorf("%s/mono contains escape sequences", f.name)
-			}
-			checkGolden(t, filepath.Join("components", f.name+"-"+tier.String()+".golden"), got)
+			frame(t, tier, 80, f.name, func(tk Tokens, g Glyphs, mo Motion) []string {
+				return f.render(tk, g, mo.Tick(fixedNow()), 80)
+			})
 		}
 	}
 }
