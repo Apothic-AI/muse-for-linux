@@ -372,7 +372,7 @@ is what "resumable" means here — no re-downloading, no re-pairing.
 |---|---|---|---|
 | `P1 preflight` | OS/distro, free disk (≥ 200 MB), network reachability, BlueZ presence | nothing | never |
 | `P2 core artifact` | resolve or install the versioned artifact (§1.3) | network **only if** not already resolved | artifact already verified |
-| `P3 sdk service` | run `install.sh` (pinned, from the vendored copy) into `/opt/musegadget`, enable+start the unit | root, network, BlueZ | service already active **and** version matches |
+| `P3 sdk service` | run `install.sh` (pinned, from the vendored copy) into `/opt/musegadget`, enable+start the unit | root, network, BlueZ, **the SDK token from S3** | service already active and enabled (by evidence, not a remembered flag) |
 | `P4 sdk token` | prompt in the TUI; hand to the privileged step; store in `/var/lib/musegadget/sdk_token` | operator paste | token already present |
 | `P5 pairing window` | open Bluetooth pairing, show `MuseGadgetXXXXXX`, 10-minute window, re-openable | root, the operator's phone | already paired |
 | `P6 verify` | socket connect → `muse_name` → one real round trip | paired device | never (this is the pass condition) |
@@ -381,6 +381,21 @@ is what "resumable" means here — no re-downloading, no re-pairing.
 `P2` is the only step mock mode needs. That is deliberate: a developer without a
 gadget reaches a working conversation after one step, and the user with a gadget sees
 the same progress machinery for the other six.
+
+**Correction, swarm-8jdb: P3 is not a launch step.** This document had P3 in the launch
+run, and .48's `RunInstaller` carries the SDK token in the privileged child's
+environment — but the token only exists after the person supplies it at S3, which is
+inside the TUI, and the launch run happens before the TUI exists. On a machine with no
+token the ordering is impossible, and the failure was the one .59 exists to prevent: a
+second `Provision` call skips P3 and the token is silently dropped while the sink
+reports success.
+
+So the journal stops at P3 in a named state, `blocked` / "waiting for the SDK token",
+and resumes there once S3 hands the token over. `blocked` is deliberately not `skipped`:
+a skipped step has nothing to do, a blocked one has something it cannot do yet, and a
+journal that confused them would report a machine as provisioned with no SDK service.
+The token's only consumer is the P3 installer; it is not a pairing input, the app does
+not store it, and the service is its sole owner and refresher afterwards (§3.4).
 
 ### 4.2 What the user sees
 
