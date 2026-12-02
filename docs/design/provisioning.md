@@ -397,6 +397,35 @@ journal that confused them would report a machine as provisioned with no SDK ser
 The token's only consumer is the P3 installer; it is not a pairing input, the app does
 not store it, and the service is its sole owner and refresher afterwards (§3.4).
 
+**A bad journal names which fact it is (swarm-h8tp, ruled by the leader).** One error
+for two different situations made a person guess which recovery is safe, and the remedies
+differ:
+
+| The file | The error | What it means | The next action |
+|---|---|---|---|
+| is a version this build does not speak | `ErrJournalVersion` | a different Muse wrote it; the records may be perfectly good | newer: update the app. older: start over, or use the older build |
+| is not a journal | `ErrJournalDamaged` | the bytes are broken | re-provision; never trust it |
+
+Two properties hold this split together, and both are tested:
+
+- **The version is decided before any record is read.** A newer journal is expected to
+  name steps and statuses this build has never heard of, so a version check that ran after
+  the record loop would report a good record as *damaged* — and damage means "throw it
+  away". That ordering is the property, not an implementation detail.
+- **A version mismatch is never auto-cleared.** Clearing a record from a newer Muse can
+  discard the history of a working install, so the only safe action is to stop and let the
+  person update. Damage, by contrast, is never resumed either — the run stops before any
+  step writes, and the unreadable file is left exactly as it was.
+
+The direction is data, not prose: the version error unwraps to a `VersionMismatch{Found,
+Want, Newer}`, so a screen picks its remedy from `Newer` and its two numbers from the
+struct without parsing a sentence. The sentence carries both numbers anyway, because a
+person forwarding a bug report needs them.
+
+Both still match `ErrCorrupt`, which remains the umbrella for a caller that only knows
+"this record cannot be trusted". `ErrCorrupt` is returned directly only when the file
+cannot be **read** at all — neither a version fact nor damage, and calling unread bytes
+"damaged" would claim knowledge of contents nobody saw.
 ### 4.2 What the user sees
 
 Each step emits `progressMsg{step, done, total, detail}`; the TUI renders a step list
