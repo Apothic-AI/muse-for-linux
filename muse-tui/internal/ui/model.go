@@ -706,7 +706,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The transcript keeps it: a status line is one row and clips, while a
 		// wrapped cause sentence in the scrollback is what makes a failure
 		// diagnosable. The label keeps it from reading as something Muse said.
-		m.messages = append(m.messages, failureStyle.Render("✗ error: "+m.err))
+		m.messages = append(m.messages, m.failedSay(m.err))
 		m.working = false
 		m.motion = m.motion.Settled()
 		m.render()
