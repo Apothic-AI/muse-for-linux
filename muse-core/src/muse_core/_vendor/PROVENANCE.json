@@ -11,31 +11,56 @@
       "sha256": "ca05f6c0625ebfb00053734dcaef8cbf00a4c499e962e6e8346c0aa9a2a3d6a9"
     },
     {
+      "path": "musegadget/LICENSE",
+      "sha256": "0353a8ae950232a70f0379a4b8a10b661b2f3e3a598e9411332fc0d4f98947fa"
+    },
+    {
       "path": "musegadget/fileops.py",
       "sha256": "566a802ea6621f2af9f7d41a250d89b3947f534300a7e4f198f9c9b86b3f7dcf"
     },
     {
-      "path": "musegadget/LICENSE",
-      "sha256": "0353a8ae950232a70f0379a4b8a10b661b2f3e3a598e9411332fc0d4f98947fa"
+      "path": "musegadget/commands.py",
+      "sha256": "74f11ba3a3be5244a6b861ca64648a10816c6cedd47107cc3263a10bf5068318"
+    },
+    {
+      "path": "musegadget/device_guide.py",
+      "sha256": "35a4e93a51dd39b9525abefa5d8c2b705d78d9a45bea3f84e3da9b906ffbad92"
+    },
+    {
+      "path": "musegadget/data/guide.md",
+      "sha256": "b5fadbf0ad57d8060b999a871bbe1380175cf72c5566fb430bf6a1c3196709f6"
+    },
+    {
+      "path": "musegadget/reaper.py",
+      "sha256": "9057649de5ec157b4ee631677c72754626f819b4f751ad6998a68e330ebff2e1"
+    },
+    {
+      "path": "musegadget/config.py",
+      "sha256": "6c1bebe95a1d1e55e68ab1f43e0652d22a055cc7ace7152ca9f7c9ffaed0c464"
     }
   ],
-  "modifications": [],
+  "modifications": [
+    {
+      "path": "musegadget/executor.py",
+      "summary": "Move the musegadget.link_client import (upstream executor.py:41) from module scope into Executor.specs, and default model_id/model_name to None so no import is needed at definition time. run()/system_run()/file_op()/device_health() never touch the Link names; only the registration-envelope check does, and under the service transport the musegadget service owns that. Apache-2.0 4(b): this file is modified and says so.",
+      "upstream_sha256": "6b398519c0c81356f0eefbfd83a8fb1a66ee7b3fdfa96f4782a66f7f31dc6133",
+      "sha256": "90bb8485fc92a5a92d762b858e04ac60ef3a72bd63915b7c7a34dddb43773e24",
+      "patch_sha256": "20f2fdf487048205e39a7f1508356c48ddac8dd1a777443bcfb027d188d4e9c9",
+      "patch": "--- a/musegadget/executor.py\n+++ b/musegadget/executor.py\n@@ -38,10 +38,6 @@\n \n from musegadget import __version__, device_guide, reaper\n from musegadget.commands import DropInCommand, InvalidCommand\n-from musegadget.link_client import (\n-    DEFAULT_MODEL_ID, DEFAULT_MODEL_NAME, DeviceDescription, MAX_CONTROL_MESSAGE_BYTES,\n-    REGISTER_ID_BYTES, encode_message,\n-)\n \n log = logging.getLogger(__name__)\n \n@@ -145,13 +141,25 @@\n         self.drop_ins = dict(self._drop_ins)\n \n     def specs(self, *, node_id: str = \"\", display_name: str = \"\", version: str = __version__,\n-              model_id: str = DEFAULT_MODEL_ID, model_name: str = DEFAULT_MODEL_NAME,\n+              model_id: str | None = None, model_name: str | None = None,\n               guide: str | None = None) -> dict:\n         \"\"\"Admit whole definitions in name order using the actual register envelope.\n \n         Service supplies its metadata. Refused definitions aren't executable; the\n         built-ins are always retained. No command count or character-count estimate.\n         \"\"\"\n+        # Local import (muse-core modification, swarm-erj.76): the Link client pulls\n+        # in the Noise stack (cryptography, websockets), and this package serves the\n+        # device commands without it. run() never touches these names; specs() is\n+        # the registration-envelope check, which belongs to the Link owner.\n+        from musegadget.link_client import (\n+            DEFAULT_MODEL_ID, DEFAULT_MODEL_NAME, DeviceDescription,\n+            MAX_CONTROL_MESSAGE_BYTES, REGISTER_ID_BYTES, encode_message,\n+        )\n+        if model_id is None:\n+            model_id = DEFAULT_MODEL_ID\n+        if model_name is None:\n+            model_name = DEFAULT_MODEL_NAME\n         specs = dict(COMMAND_SPECS)\n         device = DeviceDescription(node_id, display_name, version, specs, model_id, model_name, guide)\n \n"
+    }
+  ],
   "not_copied": {
-    "musegadget/executor.py": {
-      "provided_by": "muse_core.device, in process",
-      "why": "executor.py:41 imports musegadget.link_client at module level, and link_client.py:50-53 imports musegadget.noise, which imports cryptography. Bundling executor would make the SDK's crypto stack this artifact's runtime dependency, which is the one thing the bundle exists to avoid. device commands therefore answer from muse_core.device's own implementation (same four commands, same reply envelope); --sdk-src with a checkout upgrades the part to real."
-    },
     "musegadget/link_client.py": {
       "provided_by": "the running musegadget service",
       "why": "The Link client opens the Noise/WebSocket Link itself (link_client.py:50-53), and under the service transport the already-running musegadget service is the single Link session (docs/design/provisioning.md section 3). muse-core never imports this module and never holds pairing state; a full checkout still supplies DeviceDescription for the direct --transport real path."
     },
-    "musegadget/commands.py, musegadget/device_guide.py, musegadget/reaper.py": {
-      "provided_by": "nothing - not needed",
-      "why": "Imported at module level by executor.py only (executor.py:39-40), so they are unreachable once executor is not bundled."
-    },
     "musegadget/muse_api.py, server_hosts.py, tls.py, streaming.py, noise/": {
       "provided_by": "nothing - not needed",
       "why": "Imported by link_client.py and the Noise stack (link_client.py:50-53); same reason as link_client."
+    },
+    "musegadget/data/musegadget.service, musegadget/data/musegadget.openrc, musegadget/data/requirements.lock": {
+      "provided_by": "the Muse SDK installer, into /opt/musegadget",
+      "why": "These are the service's own installation material (systemd unit, OpenRC script, pinned dependency lock), not modules muse-core imports. The SDK installer installs the service; this artifact bundles only what its process imports."
     }
   }
 }

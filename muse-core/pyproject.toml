@@ -34,7 +34,7 @@ where = ["src"]
 # from the wheel, which is exactly the attribution failure bundling must avoid.
 [tool.setuptools.package-data]
 "muse_core._vendor" = ["PROVENANCE.json"]
-"muse_core._vendor.musegadget" = ["LICENSE"]
+"muse_core._vendor.musegadget" = ["LICENSE", "data/*.md"]
 
 [tool.setuptools.dynamic]
 version = {attr = "muse_core.version.__version__"}
