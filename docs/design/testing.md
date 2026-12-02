@@ -114,3 +114,22 @@ string**: the mock branch must return the rehearsal outcome before it reads the 
 frame must be unable to reach the verified glyph, a heartbeat event must not reach the bar-drawing
 path. A mechanism assertion survives rewording; a string list does not, and it fails silently — the
 guard stays green while the sentence it was written to prevent is printed to a person.
+
+## 9. A bad input is proved by what it STOPS, not by what it leaves empty
+
+The natural way to test a corrupt file, a bad token, an unreadable record is to assert that the
+result is empty. That assertion cannot fail in the interesting direction: a zero value is also what
+a first run looks like, what a panic-then-recover looks like, and what a bug that skips the work
+entirely looks like. It measures the author's belief that nothing happened.
+
+Instance (lifecycle, journal damage): the first version asserted that `Load` on a damaged journal
+returns an EMPTY journal. It passes for a damaged record, for a missing record, and for a build
+that never loads anything. It became: `Runner.Run` over a damaged journal returns the error BEFORE
+any step executes, and the file on disk is BYTE-IDENTICAL afterwards. Its red proof is concrete —
+with a "fresh start" mutation the run proceeded to 'step "P1 preflight" has no work wired', which
+is a machine quietly re-provisioning over a broken record.
+
+So assert the positive artifact of the failure: a stopped run, an untouched file, a named error
+value with its fields, a count of zero *spawns* rather than an absence of output. The same rule
+killed the "did the dialog appear" temptation — there is no artifact, so there is no proof, so it
+stays named as UNPROVEN rather than asserted by silence.
