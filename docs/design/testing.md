@@ -93,3 +93,24 @@ its own fixture being wrong is a lane whose green means something.
 
 The corollary for reviews: reading a green suite tells you the fixture was satisfied. It does not
 tell you the fixture was right, and no amount of repetition will.
+
+## 8. A negative assertion must be enumerated from the code, not from memory
+
+The cousin of rule 7, and it fails the same way. A guard that says "this frame must not contain X" is
+only as strong as the list of X's its author thought of — so the list measures the author's
+imagination, not the system. Three instances:
+
+- `swarm-utk1`: the kept line was mutated to "nothing was verified" and the guard **passed**, because
+  it listed only "not verified" and "not linked". The list now holds seven phrasings and the mutation
+  fails by name.
+- `.60`: "`p`" and "`l`" were named in copy and unbound; the per-screen keys were right and the
+  sentence was wrong, and nothing was looking at the sentence.
+- `.62`: claim words were a habit until `claims.go` became the single source, at which point the
+  guard could be stated over the vocabulary instead of over remembered strings.
+
+Two shapes that work. **Derive the list from the source** — the vocabulary table, the keymap, the
+outcome enum — so a new member is covered the day it is added. Or **assert the mechanism, not the
+string**: the mock branch must return the rehearsal outcome before it reads the real one, a mock
+frame must be unable to reach the verified glyph, a heartbeat event must not reach the bar-drawing
+path. A mechanism assertion survives rewording; a string list does not, and it fails silently — the
+guard stays green while the sentence it was written to prevent is printed to a person.
