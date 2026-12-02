@@ -167,7 +167,7 @@ func TestWallCorePidRecordWritten(t *testing.T) {
 	}
 }
 
-// TestLifecycleSIGINTLeavesNoCore (swarm-erj.36): an interrupt to the app must
+// TestLifecycleSIGINTLeavesNoCore (swarm-njji): an interrupt to the app must
 // take the core with it. The child is only in a group of its own if the app put
 // it there; today the core is orphaned and outlives its parent.
 func TestLifecycleSIGINTLeavesNoCore(t *testing.T) {
@@ -215,5 +215,5 @@ func TestLifecycleSIGINTLeavesNoCore(t *testing.T) {
 			return // the core is gone: the clause holds
 		}
 	}
-	t.Fatalf("swarm-erj.36 owes this: the core (pid %d) was still alive 2s after SIGINT; the app does not put the core in its own process group", corePID)
+	t.Fatalf("swarm-njji owes this: the core (pid %d) was still alive 2s after SIGINT; the app does not put the core in its own process group", corePID)
 }
