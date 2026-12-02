@@ -196,3 +196,11 @@ both were caught only by insisting the mutation actually fail:
   path" can be argued satisfied by READING; only the mutation makes it a fact. In `swarm-z1hj` the demotion
   came free from `Resume`'s existing `trustedUpTo`, so the bead's "demote the same way expiry does" could
   have been closed on inspection — removing the demotion proved it instead.
+**A boundary test that reads the boundary cannot notice it moving.** The seven-day/future-tolerance clause asserts
+against `VerifiedFutureTolerance` itself (`base.Add(-VerifiedFutureTolerance - time.Nanosecond)`), and the
+constant lives beside the check it governs — so changing 60 s to a week keeps every case passing, and a
+promise that quietly widened would still look proved. The number a cliff is at belongs IN the clause, or the
+clause must assert the constant's value explicitly, so a product edit fails loudly instead of being absorbed.
+This is the same shape as reading the builder's PATH to decide what to build for (three environments, one fact)
+and as a grep standing in for "has a caller": a test that takes its expectation from the thing under test is
+measuring the arrival of its own input.
