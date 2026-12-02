@@ -9,9 +9,15 @@ package provision
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrSkipped is how a step says it had nothing to do on this machine. It is a
+// sentinel and not an error: the runner records the step as skipped, which
+// counts as finished for resumption, and no sentence is shown.
+var ErrSkipped = errors.New("provision: skipped")
 
 // Report is how a step says it is moving. total <= 0 means no denominator
 // exists (the installer reports nothing), and the runner keeps the heartbeat.
@@ -102,6 +108,17 @@ func (r Runner) Run(ctx context.Context) (Result, error) {
 		r.emit(Progress{Step: step, Done: doneCount(journal), Total: Total(), Detail: StepName(step)})
 
 		err = r.runOne(ctx, step, work)
+		if errors.Is(err, ErrSkipped) {
+			// Nothing to do here: recorded as finished, never as a failure, and
+			// never shown to anyone as an error.
+			journal.Skip(step, r.now(), StepName(step)+" does not apply here")
+			if saveErr := Save(r.StateRoot, journal); saveErr != nil {
+				return Result{Journal: journal, Step: step}, saveErr
+			}
+			r.emit(Progress{Step: step, Done: doneCount(journal), Total: Total(),
+				Detail: StepName(step)})
+			continue
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return Result{Journal: journal}, ctx.Err()
