@@ -213,12 +213,23 @@ func TestWallCorePidRecordWritten(t *testing.T) {
 		t.Errorf("core.pid records artifact %q, want the entry point that was spawned (%q)", rec.Artifact, cores["handshake_silent"])
 	}
 
+	// The two files are written by two processes: the app records the pid after
+	// spawning, the child writes its own pid when it starts. Either may land
+	// first, so this polls for the child's file rather than reading it once -
+	// the same race the record itself has, one layer down.
 	childPID := 0
-	if data, err := os.ReadFile(filepath.Join(st, "mock", "fake-core.pid")); err == nil {
-		childPID, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+	childFile := filepath.Join(st, "mock", "fake-core.pid")
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if data, err := os.ReadFile(childFile); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && n > 0 {
+				childPID = n
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if childPID == 0 {
-		t.Fatalf("the double never recorded its own pid, so the record cannot be checked against it")
+		t.Fatalf("the double never recorded its own pid within 3s, so the record cannot be checked against it")
 	}
 	if rec.Pid != childPID {
 		t.Errorf("core.pid names pid %d but the core that was spawned is %d", rec.Pid, childPID)
