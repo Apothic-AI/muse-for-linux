@@ -74,7 +74,7 @@ func Total() int { return len(Steps) }
 // The journal is read from disk, not assumed, so what already happened is
 // never a guess. A cancelled context is not a failure: the step stays
 // running in the journal and the next launch resumes it.
-func (r Runner) Run(ctx context.Contexturen) (Result, error) {
+func (r Runner) Run(ctx context.Context) (Result, error) {
 	journal, err := Load(r.StateRoot)
 	if err != nil {
 		return Result{Journal: journal}, err

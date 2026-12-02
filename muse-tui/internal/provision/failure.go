@@ -45,6 +45,14 @@ const (
 )
 
 // Kind is what an action does. The UI renders Label; the runner calls Apply.
+//
+// Two kinds look alike and are deliberately different: DownloadAgain is the
+// whole repair for "the download is damaged" - delete that one cache entry,
+// then fetch it again (provisioning.md 4.3 row 4) - while DeleteCacheEntry is
+// the first half on its own, offered when the state table names the deletion
+// and a following [retry] finishes the job (section 5, corrupt cache). The
+// hand that implements them owns "then re-fetch"; the catalogue only promises
+// that the deletion happens, in both cases.
 type Kind int
 
 const (
