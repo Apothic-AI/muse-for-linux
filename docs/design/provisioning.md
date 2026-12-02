@@ -403,7 +403,7 @@ differ:
 
 | The file | The error | What it means | The next action |
 |---|---|---|---|
-| is a version this build does not speak | `ErrJournalVersion` | a different Muse wrote it; the records may be perfectly good | newer: update the app. older: start over, or use the older build |
+| is a version this build does not speak | `ErrJournalVersion` | a different Muse wrote it; the records may be perfectly good | newer: install the newer Muse, or start over (the record is kept). older: start over, or use the older build |
 | is not a journal | `ErrJournalDamaged` | the bytes are broken | re-provision; never trust it |
 
 Two properties hold this split together, and both are tested:
@@ -412,6 +412,14 @@ Two properties hold this split together, and both are tested:
   name steps and statuses this build has never heard of, so a version check that ran after
   the record loop would report a good record as *damaged* — and damage means "throw it
   away". That ordering is the property, not an implementation detail.
+- **The sentence names only actions this build has.** There is no in-app update path, so
+  the newer case says *install the newer Muse, or start this machine's setup over* — it
+  does not say "update the app", because a sentence naming a mechanism the app does not
+  have is the same defect as a button whose label disagrees with its kind. Whatever the
+  sentence names, the catalogue may offer: both version facts carry `ResetJournal`, so a
+  person is never told about an option they cannot take. Starting over *archives* the
+  record, so choosing it on a newer record keeps that record's evidence rather than
+  clearing it — which is what "never auto-cleared" forbids, not a deliberate press.
 - **A version mismatch is never auto-cleared.** Clearing a record from a newer Muse can
   discard the history of a working install, so the only safe action is to stop and let the
   person update. Damage, by contrast, is never resumed either — the run stops before any
