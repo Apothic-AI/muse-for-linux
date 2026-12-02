@@ -788,6 +788,7 @@ func (m Model) runSlash(text string) tea.Cmd {
 /status           Link transport / pairing / registration
 /info             device.info — musegadget identity and pairing state
 /doctor           device.doctor — setup checks and troubleshooting
+/raw <name>       a reply as the core sent it — developer view, not a surface
 /history          newest events for this chat (≤ 50)
 /logs             the core's own stderr tail — diagnostics, not Muse
 /run <cmd>        system.run — run a shell command here
@@ -802,16 +803,18 @@ func (m Model) runSlash(text string) tea.Cmd {
 	case "new":
 		return m.newSessionCmd
 	case "health":
-		// Not m.ext: /health answers "is this machine healthy", and the envelope is
-		// not an answer. It renders the Devices panel's own field list, so the
-		// command and the panel cannot disagree (swarm-erj.33).
-		return m.extRender("_ai.apothic/muse/device/health", nil, "health", m.healthBody)
+		// swarm-erj.54's decoder: one reply layer for every device command, so
+		// /health and the Devices panel read the same payload through the same
+		// decoder instead of each formatting it (swarm-erj.33 resolves here).
+		return m.extRender(deviceHealthMethod, nil, "health", healthReply)
 	case "status":
-		return m.extRender("_ai.apothic/muse/link/status", nil, "link status", m.linkStatusBody)
+		return m.extRender(linkStatusMethod, nil, "link status", statusReply)
 	case "info":
-		return m.extRender(deviceInfoMethod, nil, "info", cliRender("info"))
+		return m.extRender(deviceInfoMethod, nil, "info", infoReply)
 	case "doctor":
-		return m.extRender(deviceDoctorMethod, nil, "doctor", cliRender("doctor"))
+		return m.extRender(deviceDoctorMethod, nil, "doctor", doctorReply)
+	case "raw":
+		return m.rawCmd(args)
 	case "logs":
 		return func() tea.Msg {
 			return extResultMsg{
@@ -820,8 +823,8 @@ func (m Model) runSlash(text string) tea.Cmd {
 			}
 		}
 	case "history":
-		return m.ext("_ai.apothic/muse/link/history",
-			map[string]any{"session_id": m.sessionID}, "history")
+		return m.extRender("_ai.apothic/muse/link/history",
+			map[string]any{"session_id": m.sessionID}, "history", historyReply)
 	case "voice":
 		return m.runVoiceCmd(args)
 	case "run":
@@ -1241,9 +1244,30 @@ func humanBytes(n int) string {
 // renderFunc turns an extension reply into transcript text.
 type renderFunc func(map[string]any) (string, error)
 
-// ext calls a Muse extension and renders the JSON result.
+// ext calls a Muse extension this build has no decoder for. It is the honest
+// default the bead asks for: a counted sentence naming /raw, never a payload
+// dumped into the transcript.
 func (m Model) ext(method string, params map[string]any, title string) tea.Cmd {
-	return m.extRender(method, params, title, jsonBody)
+	return m.extRender(method, params, title, unknownReply(method))
+}
+
+// rawCmd implements /raw <name>: the developer escape hatch, and the only place
+// a reply is printed as it arrived. The title says "raw" so a reader can never
+// mistake a developer view for a surface.
+func (m Model) rawCmd(args []string) tea.Cmd {
+	if len(args) == 0 {
+		return func() tea.Msg {
+			return errMsg{fmt.Errorf("usage: /raw <name> - raw reads health, status, info or doctor, " +
+				"or any _ai.apothic/muse/ method that needs no arguments")}
+		}
+	}
+	method, ok := rawMethod(args[0])
+	if !ok {
+		return func() tea.Msg {
+			return errMsg{fmt.Errorf("raw: %q is not a method this shell can call without arguments", args[0])}
+		}
+	}
+	return m.extRender(method, nil, "raw - developer view - "+method, jsonBody)
 }
 
 // sender is the extension seam for this model: the ACP client in the app, a
@@ -1275,7 +1299,10 @@ func extCmd(send sendFunc, method string, params map[string]any, title string, r
 			return errMsg{err}
 		}
 		if failed, reason := failureOf(out); failed {
-			return extResultMsg{title: title, body: reason, failed: true}
+			// Not the bare reason: a failure says what failed, why, what to do and
+			// what was not changed (design-system 8.8), and failureBody builds it
+			// through Notice.Validate so a half-anatomy cannot be drawn.
+			return extResultMsg{title: title, body: failureBody(method, title, reason), failed: true}
 		}
 		body, err := render(out)
 		if err != nil {
@@ -1349,55 +1376,6 @@ func jsonBody(out map[string]any) (string, error) {
 		return "", err
 	}
 	return string(pretty), nil
-}
-
-// healthBody renders device.health as the fields /health was asked for, through
-// the Devices panel's own renderer. The payload is where the numbers live; a
-// reply with no payload is passed through unchanged so an unexpected shape is
-// still visible rather than silently emptied.
-func (m Model) healthBody(out map[string]any) (string, error) {
-	payload := out
-	if p, ok := out["payload"].(map[string]any); ok {
-		payload = p
-	}
-	s := &Surfaces{tier: m.motion.Tier()}
-	return panelText(s.healthLines(payload)), nil
-}
-
-// linkStatusBody is the same for link/status: transport, pairing, registration,
-// the Muse name and node id, and the core's own detail sentence.
-func (m Model) linkStatusBody(out map[string]any) (string, error) {
-	yesNo := func(key string) string {
-		v, _ := DeviceField(out, key)
-		if b, ok := v.(bool); ok {
-			if b {
-				return "yes"
-			}
-			return "no"
-		}
-		return "not reported"
-	}
-	lines := []panelLine{
-		fieldLine("transport", orNotReported(deviceString(out, "transport"))),
-		fieldLine("paired", yesNo("paired")),
-		fieldLine("registered", yesNo("registered")),
-		fieldLine("muse", orNotReported(deviceString(out, "muse_name"))),
-		fieldLine("node id", orNotReported(deviceString(out, "node_id"))),
-		fieldLine("detail", orNotReported(deviceString(out, "detail"))),
-	}
-	return panelText(lines), nil
-}
-
-// panelText is panel lines as plain text: the label column and its value, with no
-// style, for a reply that goes into the transcript.
-func panelText(lines []panelLine) string {
-	var b strings.Builder
-	for _, ln := range lines {
-		b.WriteString(ln.prefix)
-		b.WriteString(ln.text)
-		b.WriteString("\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 // keyAction is what a key press means for the session.

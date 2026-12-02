@@ -12,17 +12,22 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/Apothic-AI/muse-tui/internal/acp"
 	"github.com/Apothic-AI/muse-tui/internal/chats"
+	"github.com/Apothic-AI/muse-tui/internal/coreinstall"
 	"github.com/Apothic-AI/muse-tui/internal/diagnostics"
 	"github.com/Apothic-AI/muse-tui/internal/lifecycle"
+	"github.com/Apothic-AI/muse-tui/internal/provision"
 	"github.com/Apothic-AI/muse-tui/internal/session"
 	"github.com/Apothic-AI/muse-tui/internal/supervisor"
 	"github.com/Apothic-AI/muse-tui/internal/ui"
@@ -36,6 +41,18 @@ const (
 	coreProtocol = 1
 )
 
+// The two files this app keeps beside its state, docs/design/lifecycle.md 4.
+//
+// They live in the state root rather than the runtime root because the state
+// root is what an instance owns: the stored session id, the chat list and the
+// mock store are all in it, so the lock that excludes a second instance belongs
+// beside the things it protects, and the pid record must survive a reboot along
+// with the core it describes.
+const (
+	instanceLockFile = "tui.lock"
+	corePIDFile      = "core.pid"
+)
+
 func main() {
 	core := flag.String("core", "", "explicit muse-core to spawn (default: the app's own copy; may be a command with arguments)")
 	headless := flag.Bool("headless", false, "run one prompt and print the transcript, no TUI")
@@ -43,10 +60,13 @@ func main() {
 	mock := flag.Bool("mock", false, "use the mock Link transport (no gadget, no pairing, no Muse)")
 	real := flag.Bool("real", false, "use the real Link transport (needs a paired gadget)")
 	stateDir := flag.String("state-dir", "", "app state root (default: the resolved muse-for-linux XDG state root)")
+	cleanLegacy := flag.Bool("clean-legacy-state", false,
+		"delete the retired ~/.musegadget-state pairing copy and exit (it holds credentials, so this is never automatic)")
 	tier := flag.String("tier", "", "colour tier: mono, 16, 256 or truecolor (default: detect)")
 	sdkSrc := flag.String("sdk-src", "", "developer override: the musegadget source tree the core should use")
 	endpoint := flag.String("endpoint", "", "developer override: the musegadget service socket")
 	showVersion := flag.Bool("version", false, "print name, version and protocol, then exit")
+	newInstance := flag.Bool("new-instance", false, "start a second, separate instance with its own state (mock transport only)")
 	flag.Parse()
 
 	if *showVersion {
@@ -69,8 +89,92 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	// The retired pairing copy is deleted only on an explicit request: it holds
+	// credentials, and deleting someone's file without asking is not a repair
+	// (docs/design/provisioning.md section 5). Offered once, never automatic.
+	if *cleanLegacy {
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			home = os.Getenv("HOME")
+		}
+		if err := provision.RemoveLegacyState(home); err != nil {
+			fmt.Fprintln(os.Stderr, "muse-tui: could not delete the old pairing copy:", err)
+			os.Exit(1)
+		}
+		fmt.Println("muse-tui: deleted the retired pairing copy at ~/.musegadget-state.")
+		return
+	}
+
+	if *newInstance {
+		// A second instance is only honest in mock mode: a real Link is one
+		// gadget, and two processes on one chat steal each other's replies
+		// (replies do not name the message they answer). It gets its own state
+		// so the two never share the session id, the chat list or the mock store.
+		if wantTransport == "real" {
+			fatal(errors.New(
+				"--new-instance cannot run against a real Link: one paired gadget serves one instance. " +
+					"Drop the flag, or add --mock."))
+		}
+		// Resolve again rather than patching State: the runtime root follows the
+		// state root when the OS does not provide one, and a half-copied Roots
+		// would leave the two disagreeing about which instance this is.
+		roots, err = session.ResolveRoots(filepath.Join(roots.State, "instances", strconv.Itoa(os.Getpid())))
+		if err != nil {
+			fatal(err)
+		}
+	}
 	if err := roots.Ensure(); err != nil {
 		fatal(err)
+	}
+
+	// One instance per state root, and the lock is taken before a core exists so
+	// a refused instance never spawns one. The lock lives beside what it protects:
+	// the stored session id, the chat index and the mock store all sit in this
+	// directory, which is what two instances would corrupt.
+	lock, err := lifecycle.AcquireLock(roots.StateFile(instanceLockFile))
+	if err != nil {
+		var held *lifecycle.ErrAlreadyRunning
+		if errors.As(err, &held) {
+			fmt.Fprintln(os.Stderr, "muse-tui:", held.Error()+".")
+			fmt.Fprintln(os.Stderr, "         ", held.Detail())
+			os.Exit(2)
+		}
+		fatal(err)
+	}
+	defer func() { _ = lock.Release() }()
+
+	// The live core, for the interrupt handler. It cannot read a local variable:
+	// a restart replaces the client, and an interrupt must stop whichever core is
+	// running now.
+	var live coreHandle
+
+	// An interrupt must take the core with it. The child is in its own process
+	// group, so nothing else would stop it, and a handler is the only code that
+	// runs on the way out of a read blocked in the handshake.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-signals
+		if c := live.get(); c != nil {
+			c.Interrupt()
+		}
+		_ = lifecycle.RemoveCoreRecord(roots.StateFile(corePIDFile))
+		os.Exit(130)
+	}()
+
+	// A core left behind by an earlier run is reaped by identity, never by name:
+	// the record has to match the pid's start time and its cmdline before
+	// anything is signalled, because a reused pid belongs to someone else now.
+	if decision, err := lifecycle.ReapStale(roots.StateFile(corePIDFile)); err != nil {
+		// A record that cannot be read or acted on is a sentence, not a launch
+		// failure: this run is perfectly able to start its own core.
+		fmt.Fprintln(os.Stderr, "muse-tui: stale core record:", err)
+	} else if decision.Outcome == lifecycle.ReapSignalled {
+		fmt.Fprintln(os.Stderr, "muse-tui: stopped a muse-core left behind by an earlier run")
+	} else if decision.Outcome == lifecycle.ReapUnknown {
+		// Not a fault and not a verdict: /proc could not answer this time, so the
+		// record is kept and the next launch looks again.
+		fmt.Fprintln(os.Stderr, "muse-tui: could not verify an earlier core record -", decision.Why)
 	}
 
 	// The core is resolved, validated and told how to run by argument. The
@@ -85,6 +189,35 @@ func main() {
 			fatal(err)
 		}
 	}
+	resolveCore := func() error {
+		_, resolveErr := lifecycle.Resolve(lifecycle.Options{
+			Override:         override,
+			ExeDir:           exeDir(),
+			DataRoot:         roots.Data,
+			Home:             roots.Home,
+			RequiredProtocol: coreProtocol,
+		})
+		return resolveErr
+	}
+
+	// Provisioning runs before the core is spawned (swarm-erj.47). It repairs a
+	// half-extracted artifact, journals the seven steps, and turns a failure
+	// into one sentence rather than a Go error: the journal is written here, at
+	// launch, so a run that dies mid-install resumes instead of starting over.
+	launch := provision.Provision(context.Background(), provision.Environment{
+		DataRoot:  roots.Data,
+		StateRoot: roots.State,
+		CacheRoot: roots.Cache,
+		Home:      roots.Home,
+		ExeDir:    exeDir(),
+		Mock:      wantTransport == "mock",
+	}, provision.NewInstaller(roots.Data), resolveCore, os.Stderr)
+	if launch.Fatal {
+		// Provision already printed the sentence and its actions, so there is
+		// nothing to add and no error value to print.
+		os.Exit(1)
+	}
+
 	resolved, err := lifecycle.Resolve(lifecycle.Options{
 		Override:         override,
 		ExeDir:           exeDir(),
@@ -128,10 +261,22 @@ func main() {
 		fatal(fmt.Errorf("could not start %s (%s): %w", resolved.Path, resolved.Source, err))
 	}
 	defer client.Close()
+	// The record goes down before the handshake, not after: a core that hangs in
+	// initialize is exactly the one the next launch has to be able to reap.
+	recordCore(roots, client, resolved.Path, &live)
+	defer func() { _ = lifecycle.RemoveCoreRecord(roots.StateFile(corePIDFile)) }()
 
 	init, err := client.Initialize()
 	if err != nil {
 		fatal(fmt.Errorf("ACP initialize failed: %w", err))
+	}
+	// The handshake is the authoritative claim about what this core speaks. The
+	// --version line already agreed at resolve time, so a disagreement here means
+	// the artifact and the running process are not the same build: refuse before
+	// session/new, because a turn on an unknown protocol fails later, in the
+	// middle of something, as a "method not found".
+	if err := acp.NegotiateProtocol(init, coreProtocol); err != nil {
+		fatal(mismatchMessage(resolved, roots, err))
 	}
 	transport := parseTransport(init)
 	paired, museName := linkStatus(client)
@@ -221,7 +366,17 @@ func main() {
 				}
 				return nil, "", wrapped
 			}
-			if _, err := c.Initialize(); err != nil {
+			recordCore(roots, c, again.Path, &live)
+			initResult, err := c.Initialize()
+			if err == nil {
+				// A replacement core speaks its own protocol: the budget must not be
+				// spent retrying something that cannot change on the sixth try.
+				if nerr := acp.NegotiateProtocol(initResult, coreProtocol); nerr != nil {
+					_ = c.Close()
+					return nil, "", acp.Permanent(nerr)
+				}
+			}
+			if err != nil {
 				_ = c.Close()
 				// A wedged core is usually transient and is exactly what the budget
 				// is for; an answered-but-wrong handshake will answer the same way
@@ -355,6 +510,55 @@ func linkStatus(client *acp.Client) (paired bool, museName string) {
 	paired, _ = out["paired"].(bool)
 	museName, _ = out["muse_name"].(string)
 	return paired, museName
+}
+
+// mismatchMessage is the one sentence a protocol disagreement produces, plus the
+// honest state of the repair it names. The sentence is fixed by
+// docs/design/lifecycle.md 5.3; what this adds is whether "press r" can actually
+// do anything here, because offering a rollback that has no target would be a
+// second, quieter lie.
+func mismatchMessage(core lifecycle.Core, roots session.Roots, err error) error {
+	if core.Source == lifecycle.SourceOverride {
+		return fmt.Errorf("%w This core came from --core; update that checkout.", err)
+	}
+	layout := coreinstall.NewLayout(roots.Data)
+	if _, perr := layout.PreviousResolution(); perr != nil {
+		if errors.Is(perr, coreinstall.ErrNoPrevious) {
+			return fmt.Errorf("%w There is no previous core to roll back to.", err)
+		}
+		return fmt.Errorf("%w A previous core could not be read: %v", err, perr)
+	}
+	return fmt.Errorf("%w Rollback can restore the previous core.", err)
+}
+
+// recordCore writes the pid record for a freshly spawned core and points the
+// interrupt handler at it. Both the launch and every restart use it, so there is
+// one place that decides what a reaped core can be identified by.
+func recordCore(roots session.Roots, c *acp.Client, artifact string, live *coreHandle) {
+	live.set(c)
+	if err := lifecycle.WriteCoreRecord(roots.StateFile(corePIDFile), c.Pid(), artifact); err != nil {
+		// The app is already running; a record that could not be written only
+		// costs the next launch its ability to reap this core.
+		fmt.Fprintln(os.Stderr, "muse-tui: core pid record:", err)
+	}
+}
+
+// coreHandle is the currently running core, shared with the signal handler.
+type coreHandle struct {
+	mu sync.Mutex
+	c  *acp.Client
+}
+
+func (h *coreHandle) set(c *acp.Client) {
+	h.mu.Lock()
+	h.c = c
+	h.mu.Unlock()
+}
+
+func (h *coreHandle) get() *acp.Client {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.c
 }
 
 func fatal(err error) {
