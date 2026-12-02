@@ -226,7 +226,7 @@ func (m *Model) interruptTurn() {
 	m.step = ""
 	m.stepIndex, m.stepTotal = 0, 0
 	m.turnStopReason = ""
-	m.input.Placeholder = inputHint
+	m.input.Placeholder = m.inputHint()
 	if len(m.queued) > 0 {
 		m.messages = append(m.messages, m.dim(fmt.Sprintf(
 			"queued message still held (%d) - enter on an empty box sends it", len(m.queued))))

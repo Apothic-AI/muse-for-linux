@@ -147,8 +147,8 @@ func TestLongChatTitleShowsBothEndsAtFortyColumns(t *testing.T) {
 	if !strings.Contains(row, "days") {
 		t.Errorf("row does not show the end of the title: %q", row)
 	}
-	if !strings.Contains(row, "…") {
-		t.Errorf("row does not say it was clipped: %q", row)
+	if !strings.Contains(row, m.ell()) {
+		t.Errorf("row does not say it was clipped with the tier's own mark %q: %q", m.ell(), row)
 	}
 }
 

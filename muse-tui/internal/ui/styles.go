@@ -14,7 +14,7 @@ import "github.com/charmbracelet/lipgloss"
 
 // uiStyles is one tier's resolved style set.
 type uiStyles struct {
-	muted, header, user, assistant, tool, failure, warn, input, err lipgloss.Style
+	muted, header, user, assistant, tool, failure, warn, err lipgloss.Style
 }
 
 // stylesForTokens resolves the chrome for a tier. It never reads the
@@ -25,16 +25,6 @@ func stylesForTokens(t Tokens) uiStyles {
 	if !t.Tier().HasColour() {
 		// Mono: padding is layout and stays; weight and colour go.
 		header = lipgloss.NewStyle().Padding(0, 1)
-	}
-	// The box's shape is chrome, not a state marker: it stays a rounded box at
-	// every tier, because box-drawing characters are not colour and are not one
-	// of the design system's state glyphs. Only the border's colour follows the
-	// tier, and mono leaves it at the terminal default.
-	input := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		Padding(0, 1)
-	if t.Tier().HasColour() {
-		input = input.BorderForeground(t.Colour(RoleAccent))
 	}
 	failure := t.EmphasisStyle(RoleError)
 	if t.Bolds() {
@@ -48,7 +38,6 @@ func stylesForTokens(t Tokens) uiStyles {
 		tool:      t.EmphasisStyle(RoleOK),
 		failure:   failure,
 		warn:      t.EmphasisStyle(RoleWarn),
-		input:     input,
 		err:       t.EmphasisStyle(RoleError),
 	}
 }
@@ -75,8 +64,6 @@ var (
 	// warnStyle marks a deliberate non-error outcome, such as a cancelled
 	// write or a pending confirmation: attention, not failure.
 	warnStyle = defaultStyles.warn
-
-	inputStyle = defaultStyles.input
 
 	errStyle = defaultStyles.err
 )

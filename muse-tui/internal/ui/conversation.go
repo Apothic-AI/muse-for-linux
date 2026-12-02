@@ -26,9 +26,6 @@ const (
 	// than the client's backstop: the card is where the user can see the
 	// countdown, so the card answers.
 	defaultPermissionTimeout = 60 * time.Second
-
-	// workingHint is the composer placeholder while a turn runs.
-	workingHint = "Message Muse…  ( queued while it works )"
 )
 
 // nowFunc is the model's clock. Tests pin it; the app uses time.Now.
@@ -195,7 +192,9 @@ func (m Model) agentHeaderLines(w int) []string {
 	// middle, keeping both ends, because the end is usually what distinguishes
 	// two chats that start the same way.
 	room := w - ansi.StringWidth("Muse  ") - ansi.StringWidth(right) - 1
-	title = TruncateLabel(title, max(room, 4))
+	// The mark is the tier's: truncateLabel measures it, so "..." at mono costs
+	// three cells of room and still cannot push the row past w.
+	title = truncateLabel(title, max(room, 4), m.ell())
 	left := assistantStyle.Render("Muse") + "  " + title
 	return []string{styledRow(left, right, w), m.statusStyledAt(w)}
 }
@@ -533,9 +532,9 @@ func (m *Model) answerPermission(optionID, note string) tea.Cmd {
 		repl = append(repl, muted.Render("  "+note))
 	}
 	m.replaceRange(card.at, card.lines, repl)
-	m.input.Placeholder = inputHint
+	m.input.Placeholder = m.inputHint()
 	if m.working {
-		m.input.Placeholder = workingHint
+		m.input.Placeholder = m.workingHint()
 	}
 	m.render()
 
@@ -680,9 +679,9 @@ func (m *Model) answerQuestion() tea.Cmd {
 		muted.Render("? answer recorded: " + choice +
 			" — the ACP channel has no question method yet, so nothing was sent to the agent"),
 	})
-	m.input.Placeholder = inputHint
+	m.input.Placeholder = m.inputHint()
 	if m.working {
-		m.input.Placeholder = workingHint
+		m.input.Placeholder = m.workingHint()
 	}
 	m.render()
 	return nil
@@ -699,7 +698,7 @@ func (m *Model) dismissQuestion() tea.Cmd {
 	m.replaceRange(card.at, card.lines, []string{
 		muted.Render("? question dismissed — nothing was sent (no ACP question method yet)"),
 	})
-	m.input.Placeholder = inputHint
+	m.input.Placeholder = m.inputHint()
 	m.render()
 	return nil
 }

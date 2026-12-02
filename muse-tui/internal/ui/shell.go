@@ -711,7 +711,11 @@ func (m Model) conversationBlock(w, h int) string {
 	ls := m.agentHeaderLines(w) // two lines: agent + chat, then live status
 	ls = append(ls, "")
 	ls = append(ls, strings.Split(vp.View(), "\n")...)
-	ls = append(ls, strings.Split(inputStyle.Render(m.input.View()), "\n")...)
+	// The composer's box asks the model's own tier, not a package-level default:
+	// defaultTokens is whatever the process detected at start, and a test process
+	// detects mono. That is how the box stayed rounded in a mono frame while the
+	// token set said otherwise (swarm-erj.33, carried in from swarm-mueb).
+	ls = append(ls, strings.Split(m.tokens().InputStyle().Render(m.input.View()), "\n")...)
 	ls = append(ls, m.controlLine(w))
 	return styledBlock(ls, w, h, m.paneStyle(), m.ell())
 }
@@ -774,7 +778,7 @@ func (m *Model) handleShellKey(k teaKey) (bool, tea.Cmd) {
 			m.renaming = false
 			m.renameID = ""
 			m.input.SetValue("")
-			m.input.Placeholder = inputHint
+			m.input.Placeholder = m.inputHint()
 			m.render()
 			return true, nil
 		case keyEnter:
@@ -789,14 +793,14 @@ func (m *Model) handleShellKey(k teaKey) (bool, tea.Cmd) {
 			m.searching = false
 			m.search = ""
 			m.input.SetValue("")
-			m.input.Placeholder = inputHint
+			m.input.Placeholder = m.inputHint()
 			m.render()
 			return true, nil
 		case keyEnter:
 			m.search = strings.TrimSpace(m.input.Value())
 			m.searching = false
 			m.input.SetValue("")
-			m.input.Placeholder = inputHint
+			m.input.Placeholder = m.inputHint()
 			m.render()
 			return true, nil
 		}
@@ -977,7 +981,7 @@ func (m *Model) commitRename() {
 	m.renaming = false
 	m.renameID = ""
 	m.input.SetValue("")
-	m.input.Placeholder = inputHint
+	m.input.Placeholder = m.inputHint()
 	if title == "" {
 		m.say("rename cancelled — a chat title cannot be empty")
 		return

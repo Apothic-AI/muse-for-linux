@@ -229,7 +229,6 @@ type Start struct {
 // New builds a model around a connected ACP client.
 func New(client *acp.Client, start Start) Model {
 	ti := textinput.New()
-	ti.Placeholder = inputHint
 	ti.Focus()
 	ti.CharLimit = 4000
 	ti.Width = 80
@@ -288,6 +287,9 @@ func New(client *acp.Client, start Start) Model {
 		})
 		m.surfaces.SetDiagnosticsWhere(m.diagnosticsWhere)
 	}
+	// The placeholder depends on the tier, which the motion engine now carries, so
+	// it is set here rather than before the model exists.
+	m.input.Placeholder = m.inputHint()
 	return m
 }
 
@@ -444,7 +446,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// nothing is in flight when the confirmation is waiting.
 			if plan := m.pendingWrite; plan != nil {
 				m.pendingWrite = nil
-				m.input.Placeholder = inputHint
+				m.input.Placeholder = m.inputHint()
 				return m, writeCancelledCmd(*plan)
 			}
 			if escAction(m.working) == actionCancel {
@@ -460,7 +462,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if plan := m.pendingWrite; plan != nil {
 				m.pendingWrite = nil
 				m.input.SetValue("")
-				m.input.Placeholder = inputHint
+				m.input.Placeholder = m.inputHint()
 				if text != "" {
 					m.messages = append(m.messages, m.dim(m.glyphsFor().Text(GlyphMenu)+" "+text))
 				}
@@ -500,7 +502,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.turnStopReason = ""
 			m.step = ""
 			m.stepIndex, m.stepTotal = 0, 0
-			m.input.Placeholder = workingHint
+			m.input.Placeholder = m.workingHint()
 			m.render()
 			return m, tea.Batch(m.sendPromptCmd(text), m.tickCmd())
 		}
@@ -578,7 +580,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.messages = append(m.messages, m.dim(m.glyphsFor().Text(GlyphStop)+" stopped - stopReason: cancelled"))
 		}
 		m.noteDropped()
-		m.input.Placeholder = inputHint
+		m.input.Placeholder = m.inputHint()
 
 		// A queued message is sent when this turn ended normally. After a stop
 		// it is held, because the user just asked for silence; the notice says
@@ -592,7 +594,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.motion = m.motion.With(SignalPulse, SignalClock)
 			m.turnStart = m.nowFunc()
 			m.turnStopReason = ""
-			m.input.Placeholder = workingHint
+			m.input.Placeholder = m.workingHint()
 			m.render()
 			return m, tea.Batch(m.sendPromptCmd(next), m.tickCmd())
 		} else if len(m.queued) > 0 {
@@ -727,7 +729,21 @@ func (m Model) View() string {
 	if m.quitting {
 		return "Goodbye.\n"
 	}
-	return m.shellView()
+	return m.foldForTier(m.shellView())
+}
+
+// foldForTier is the shell's last step on the way to the terminal: at mono every
+// symbol the frame draws outside the glyph table - separators in prose, an em
+// dash, a box that a style rather than a line drew - becomes its ASCII form.
+//
+// It is a fold at the draw site, not a second copy of the copy: the strings keep
+// their typography, and the colour tiers are untouched. The glyph table still
+// owns everything that carries state; this owns the punctuation between it.
+func (m Model) foldForTier(view string) string {
+	if m.motion.Tier() != TierMono {
+		return view
+	}
+	return monoText(view)
 }
 
 func (m *Model) render() {
@@ -839,9 +855,6 @@ const (
 )
 
 const (
-	// inputHint is the input placeholder while no confirmation is pending.
-	inputHint = "Message Muse…  ( /help for commands )"
-
 	fileWriteMethod = "_ai.apothic/muse/device/file_write"
 	// maxWriteChunk is muse-core's MAX_CHUNK_BYTES: the most one file.write
 	// call may carry. A /write payload is never split across chunks.

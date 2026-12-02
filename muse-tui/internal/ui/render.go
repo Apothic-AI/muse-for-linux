@@ -11,6 +11,18 @@ func (m Model) sep() string { return m.glyphsFor().Text(GlyphSep) }
 // ell is the tier's truncation mark.
 func (m Model) ell() string { return m.glyphsFor().Text(GlyphEllipsis) }
 
+// inputHint is the composer's placeholder while nothing is pending. The ellipsis
+// is the tier's, not a pasted "…": a mono placeholder must be ASCII like every
+// other byte in a mono frame.
+func (m Model) inputHint() string {
+	return "Message Muse" + m.ell() + "  ( /help for commands )"
+}
+
+// workingHint is the same placeholder while a turn runs.
+func (m Model) workingHint() string {
+	return "Message Muse" + m.ell() + "  ( queued while it works )"
+}
+
 // dim is the quiet paint used for secondary text.
 func (m Model) dim(s string) string { return m.styles.muted.Render(s) }
 
