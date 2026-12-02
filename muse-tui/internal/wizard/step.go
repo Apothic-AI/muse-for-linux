@@ -16,6 +16,13 @@ import (
 	"fmt"
 )
 
+// RouteID is the shell route this wizard is drawn on: a route in the replica
+// shell, inside the conversation pane, not a second binary and not a modal
+// takeover. The rail and the chats column stay on screen beside it (wizard.md
+// section 1). .57 opens the route and .65 composes its frames; the name lives
+// here so neither has to invent a second spelling of it.
+const RouteID = "chats/link-wizard"
+
 // StepID is a step's stable name. wizard.json records these, so an id is never
 // renamed without a schema version bump: a renamed id would resume an older file
 // at the wrong screen.
