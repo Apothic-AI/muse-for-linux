@@ -15,6 +15,11 @@ import "github.com/charmbracelet/lipgloss"
 // uiStyles is one tier's resolved style set.
 type uiStyles struct {
 	muted, header, user, assistant, tool, failure, warn, err lipgloss.Style
+
+	// input is the composer's box. It is tokens.InputStyle and nothing else: the
+	// shape decision (rounded or ASCII) belongs to the token layer, and a second
+	// copy of the style here is what kept a rounded box in monochrome frames.
+	input lipgloss.Style
 }
 
 // stylesForTokens resolves the chrome for a tier. It never reads the
@@ -26,6 +31,12 @@ func stylesForTokens(t Tokens) uiStyles {
 		// Mono: padding is layout and stays; weight and colour go.
 		header = lipgloss.NewStyle().Padding(0, 1)
 	}
+	// The composer's box is not built here. tokens.InputStyle owns it, because a
+	// second copy of this style is what kept a rounded box in monochrome frames:
+	// the copy is what the shell painted, so the token set's ASCII border was true
+	// of the method and false of the screen (swarm-erj.33, swarm-mueb). .69's
+	// tier-resolved borderFor call and this decision agree; only one of them may
+	// hold the style.
 	failure := t.EmphasisStyle(RoleError)
 	if t.Bolds() {
 		failure = failure.Underline(true)
@@ -39,6 +50,7 @@ func stylesForTokens(t Tokens) uiStyles {
 		failure:   failure,
 		warn:      t.EmphasisStyle(RoleWarn),
 		err:       t.EmphasisStyle(RoleError),
+		input:     t.InputStyle(),
 	}
 }
 

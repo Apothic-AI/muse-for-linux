@@ -26,6 +26,11 @@ const (
 	// than the client's backstop: the card is where the user can see the
 	// countdown, so the card answers.
 	defaultPermissionTimeout = 60 * time.Second
+
+	// workingHint is the composer placeholder while a turn runs.
+	// No ellipsis in either hint: it is prose, not truncation, and mono may not
+	// draw U+2026. A constant cannot ask the tier, so the mark goes.
+	workingHint = "Message Muse  ( queued while it works )"
 )
 
 // nowFunc is the model's clock. Tests pin it; the app uses time.Now.
@@ -169,12 +174,24 @@ func (m Model) thinkingDetail() string {
 // styledRow places right at the end of a w-column row, left at the start, using
 // visible widths so ANSI styling cannot distort the padding.
 func styledRow(left, right string, w int) string {
+	return styledRowWithEllipsis(left, right, w, "…")
+}
+
+// styledRowWithEllipsis is the form a model uses: the truncation mark is a
+// glyph, and mono draws "..." because a monochrome terminal must not receive
+// U+2026. Structure follows the tier at the draw site rather than at the helper.
+func styledRowWithEllipsis(left, right string, w int, ell string) string {
 	lw, rw := ansi.StringWidth(left), ansi.StringWidth(right)
 	gap := w - lw - rw
 	if gap < 1 {
-		return ansi.Truncate(left, w, "…")
+		return ansi.Truncate(left, w, ell)
 	}
 	return left + strings.Repeat(" ", gap) + right
+}
+
+// row is styledRow at this model's tier.
+func (m Model) row(left, right string, w int) string {
+	return styledRowWithEllipsis(left, right, w, m.ell())
 }
 
 // agentHeaderLines is the pinned header: the agent's name and the chat beside
@@ -186,7 +203,7 @@ func (m Model) agentHeaderLines(w int) []string {
 	}
 	right := ""
 	if m.busy() {
-		right = warnStyle.Render("■ stop (esc)")
+		right = m.styles.warn.Render(m.glyphsFor().Text(GlyphStop) + " stop (esc)")
 	}
 	// The chat title is a label, so it clips through the width contract: in the
 	// middle, keeping both ends, because the end is usually what distinguishes
@@ -196,23 +213,26 @@ func (m Model) agentHeaderLines(w int) []string {
 	// three cells of room and still cannot push the row past w.
 	title = truncateLabel(title, max(room, 4), m.ell())
 	left := assistantStyle.Render("Muse") + "  " + title
-	return []string{styledRow(left, right, w), m.statusStyledAt(w)}
+	return []string{m.row(left, right, w), m.statusStyledAt(w)}
 }
 
 // controlLine is the line under the composer: what the send control is now, and
 // what happened to the last typed message.
 func (m Model) controlLine(w int) string {
-	left := muted.Render("enter send · esc cancel · ctrl+n new · ctrl+t tool chip · ctrl+b column")
+	// Separators come from the tier's glyph table: mono draws "-", so the same
+	// sentence reads the same at every tier without a Unicode byte.
+	sep := " " + m.glyphsFor().Text(GlyphSep) + " "
+	left := m.styles.muted.Render("enter send" + sep + "esc cancel" + sep + "ctrl+n new" + sep + "ctrl+t tool chip" + sep + "ctrl+b column")
 	if m.working {
-		left = warnStyle.Render("■ stop (esc)") + muted.Render(" · enter queues while Muse works")
+		left = m.styles.warn.Render(m.glyphsFor().Text(GlyphStop)+" stop (esc)") + m.styles.muted.Render(sep+"enter queues while Muse works")
 	} else if m.permission != nil {
-		left = warnStyle.Render("■ stop (esc)") + muted.Render(" · answer the approval card")
+		left = m.styles.warn.Render(m.glyphsFor().Text(GlyphStop)+" stop (esc)") + m.styles.muted.Render(sep+"answer the approval card")
 	}
-	right := muted.Render("● send")
+	right := m.styles.muted.Render(m.glyphsFor().Text(GlyphWorking) + " send")
 	if m.busy() {
-		right = warnStyle.Render("■ stop")
+		right = m.styles.warn.Render(m.glyphsFor().Text(GlyphStop) + " stop")
 	}
-	return styledRow(left, right, w)
+	return m.row(left, right, w)
 }
 
 // permTitle is what an approval is about: the tool call's title, or the method
@@ -267,54 +287,59 @@ func mergeToolCall(dst *acp.ToolCall, upd *acp.ToolCall) {
 	}
 }
 
-// chipLines renders a tool call as a chip: one line collapsed, and the
-// arguments and output when opened.
-func chipLines(call acp.ToolCall, expanded bool) []string {
-	marker := "▸ "
-	if expanded {
-		marker = "▾ "
+// chipLines renders a tool call through the chip component: one row collapsed,
+// and a bounded card when opened. The card's rows are built here because only
+// the ACP call knows what its content means; the component owns the shape, the
+// cap and the words.
+func (m Model) chipLines(call acp.ToolCall, expanded bool) []string {
+	c := Chip{
+		Verb:     call.Title,
+		Kind:     call.Kind,
+		Status:   call.Status,
+		Args:     call.RawInput,
+		Expanded: expanded,
 	}
-	title := call.Title
-	if title == "" {
-		title = "tool call"
+	if c.Verb == "" {
+		c.Verb = "tool call"
 	}
-	status := call.Status
-	if status == "" {
-		status = "pending"
+	if c.Status == "" {
+		c.Status = "pending"
 	}
-	head := marker + title
-	if call.Kind != "" {
-		head += " · " + call.Kind
+	if len(call.Locations) > 0 {
+		c.Where = call.Locations[0]
 	}
-	head += " · " + status
-	if len(call.Locations) > 0 && call.Locations[0] != "" {
-		head += " · " + call.Locations[0]
-	}
-	lines := []string{toolStyle.Render(head)}
-	if !expanded {
-		return lines
-	}
-	if call.RawInput != "" {
-		lines = append(lines, muted.Render("   args: "+call.RawInput))
-	}
-	for _, c := range call.Content {
-		switch c.Type {
+	for _, content := range call.Content {
+		switch content.Type {
 		case "diff":
-			lines = append(lines, muted.Render(fmt.Sprintf("   diff %s (+%d −%d lines)",
-				c.Path, countLines(c.NewText), countLines(c.OldText))))
+			c.Rows = append(c.Rows, fmt.Sprintf("diff %s (+%d -%d lines)",
+				content.Path, countLines(content.NewText), countLines(content.OldText)))
 		case "content":
-			for _, l := range strings.Split(strings.TrimRight(c.Text, "\n"), "\n") {
-				if strings.TrimSpace(l) == "" {
-					continue
+			for _, l := range strings.Split(strings.TrimRight(content.Text, "\n"), "\n") {
+				if strings.TrimSpace(l) != "" {
+					c.Rows = append(c.Rows, l)
 				}
-				lines = append(lines, "   "+l)
 			}
 		}
 	}
 	if call.RawOutput != "" {
-		lines = append(lines, muted.Render("   out: "+call.RawOutput))
+		for _, l := range strings.Split(strings.TrimRight(call.RawOutput, "\n"), "\n") {
+			c.Rows = append(c.Rows, "out: "+l)
+		}
 	}
-	return lines
+	return c.Lines(m.tokens(), m.glyphsFor(), m.contentWidthOr(0))
+}
+
+// contentWidthOr is the width the transcript draws at: the caller's when it has
+// one, otherwise the viewport's. A component rendered before the first resize
+// still gets a sane width instead of clipping to zero.
+func (m Model) contentWidthOr(width int) int {
+	if width > 0 {
+		return ContentWidth(width)
+	}
+	if m.viewport.Width > 0 {
+		return ContentWidth(m.viewport.Width)
+	}
+	return 80
 }
 
 // countLines is the line count of a block of text, 0 for an empty string.
@@ -356,13 +381,13 @@ func (m *Model) applyToolUpdate(tc *acp.ToolCall) {
 	for _, card := range m.toolCalls {
 		if card.call.ID == tc.ID {
 			mergeToolCall(&card.call, tc)
-			m.setChip(card, chipLines(card.call, m.expanded[card.call.ID]))
+			m.setChip(card, m.chipLines(card.call, m.expanded[card.call.ID]))
 			m.addArtifacts(card)
 			return
 		}
 	}
 	card := &toolCard{call: *tc, at: len(m.messages), lines: 1, started: m.nowFunc()}
-	m.messages = append(m.messages, chipLines(*tc, false)[0])
+	m.messages = append(m.messages, m.chipLines(*tc, false)[0])
 	m.toolCalls = append(m.toolCalls, card)
 	if m.step == "" {
 		m.step = chipStep(*tc)
@@ -402,22 +427,48 @@ func (m *Model) addArtifacts(card *toolCard) {
 			m.artifactSeen = map[string]bool{}
 		}
 		m.artifactSeen[key] = true
-		m.messages = append(m.messages, artifactLines(card.call, c)...)
+		m.messages = append(m.messages, m.artifactLines(card.call, c)...)
 	}
 }
 
-// artifactLines is the artifact card for one written file.
-func artifactLines(call acp.ToolCall, diff acp.ToolContent) []string {
+// artifactLines is the artifact card for one file a tool call touched. The
+// component owns the shape; this supplies the facts the ACP call carries.
+func (m Model) artifactLines(call acp.ToolCall, diff acp.ToolContent) []string {
 	by := call.Title
 	if by == "" {
 		by = "a tool call"
 	}
-	return []string{
-		"",
-		toolStyle.Render("▤ artifact") + "  " + diff.Path,
-		muted.Render(fmt.Sprintf("  written by %s · +%d −%d lines", by,
-			countLines(diff.NewText), countLines(diff.OldText))),
+	card := Artifact{
+		Verb:   verbForCall(call),
+		Path:   diff.Path,
+		Bytes:  len(diff.NewText),
+		Detail: fmt.Sprintf("written by %s - +%d -%d lines", by, countLines(diff.NewText), countLines(diff.OldText)),
 	}
+	if call.Status == "failed" {
+		card.Failed = true
+		card.Why = "the write did not complete"
+		if call.RawOutput != "" {
+			card.Why = oneLine(call.RawOutput)
+		}
+		card.Kept = "the file was left as it was"
+	}
+	return card.Lines(m.tokens(), m.glyphsFor(), m.contentWidthOr(0))
+}
+
+// verbForCall is the card's verb, from the call's kind, then its title, then a
+// neutral word. A write and a read look different at a glance because this is
+// what decides the card's first word.
+func verbForCall(call acp.ToolCall) string {
+	switch strings.ToLower(call.Kind) {
+	case "read", "fetch", "search":
+		return "read"
+	case "write", "edit", "delete", "move":
+		return "write"
+	}
+	if strings.Contains(strings.ToLower(call.Title), "write") {
+		return "write"
+	}
+	return "read"
 }
 
 // applyPlan records a plan update: the status line shows which step is running
@@ -454,25 +505,25 @@ type permissionCard struct {
 func (m Model) permissionCardLines() []string {
 	card := m.permission
 	req := card.req
-	lines := []string{
-		"",
-		warnStyle.Render("! approval needed") + "  " + permTitle(req),
-	}
-	if req.ToolCall.Kind != "" {
-		lines = append(lines, muted.Render("  "+req.ToolCall.Kind+" · "+permDetail(req)))
-	}
-	for i, o := range req.Options {
-		marker := "  "
-		line := fmt.Sprintf("%s%d) %s", marker, i+1, o.Name)
-		if i == card.cursor {
-			line = fmt.Sprintf("> %d) %s", i+1, o.Name)
-		}
-		lines = append(lines, line+"  "+muted.Render("("+o.Kind+")"))
+	options := make([]ApprovalOption, 0, len(req.Options))
+	for _, o := range req.Options {
+		options = append(options, ApprovalOption{Text: o.Name, Kind: o.Kind})
 	}
 	secs := int(card.deadline.Sub(m.nowFunc()).Seconds() + 0.999)
-	lines = append(lines, muted.Render(fmt.Sprintf(
-		"  %ds left · ↑/↓ select · enter answers · esc stops · no answer means cancelled", max(secs, 0))))
-	return lines
+	cardView := Approval{
+		Subject: permTitle(req),
+		Options: options,
+		Cursor:  card.cursor,
+		// The consequence line is the last thing a person reads before answering,
+		// so it says what the answer does and what the silence does.
+		Consequence: "no answer means cancelled",
+		Footer: fmt.Sprintf("%ds left - up/down select - enter answers - esc stops",
+			max(secs, 0)),
+	}
+	if req.ToolCall.Kind != "" {
+		cardView.Detail = req.ToolCall.Kind + " - " + permDetail(req)
+	}
+	return cardView.Lines(m.tokens(), m.glyphsFor(), m.motionFor(), m.contentWidthOr(0))
 }
 
 // permDetail is the short hint under an approval title: where the call points,
@@ -532,9 +583,9 @@ func (m *Model) answerPermission(optionID, note string) tea.Cmd {
 		repl = append(repl, muted.Render("  "+note))
 	}
 	m.replaceRange(card.at, card.lines, repl)
-	m.input.Placeholder = m.inputHint()
+	m.input.Placeholder = inputHint
 	if m.working {
-		m.input.Placeholder = m.workingHint()
+		m.input.Placeholder = workingHint
 	}
 	m.render()
 
@@ -587,7 +638,7 @@ func (m *Model) toggleLastChip() {
 		m.expanded = map[string]bool{}
 	}
 	m.expanded[card.call.ID] = !m.expanded[card.call.ID]
-	m.setChip(card, chipLines(card.call, m.expanded[card.call.ID]))
+	m.setChip(card, m.chipLines(card.call, m.expanded[card.call.ID]))
 	m.render()
 }
 
@@ -641,16 +692,12 @@ type questionCard struct {
 
 func (m Model) questionCardLines() []string {
 	card := m.question
-	lines := []string{"", warnStyle.Render("? Muse needs an answer") + "  " + card.prompt}
-	for i, o := range card.options {
-		if i == card.cursor {
-			lines = append(lines, fmt.Sprintf("> %d) %s", i+1, o))
-		} else {
-			lines = append(lines, fmt.Sprintf("  %d) %s", i+1, o))
-		}
+	view := Question{
+		Subject: "question",
+		Prompt:  card.prompt,
+		Hint:    "up/down select - enter answers - esc dismisses",
 	}
-	lines = append(lines, muted.Render("  ↑/↓ select · enter answers · esc dismisses"))
-	return lines
+	return view.Lines(m.tokens(), m.glyphsFor(), m.motionFor(), m.contentWidthOr(0))
 }
 
 func (m *Model) showQuestion(q questionMsg) {
@@ -679,9 +726,9 @@ func (m *Model) answerQuestion() tea.Cmd {
 		muted.Render("? answer recorded: " + choice +
 			" — the ACP channel has no question method yet, so nothing was sent to the agent"),
 	})
-	m.input.Placeholder = m.inputHint()
+	m.input.Placeholder = inputHint
 	if m.working {
-		m.input.Placeholder = m.workingHint()
+		m.input.Placeholder = workingHint
 	}
 	m.render()
 	return nil
@@ -698,7 +745,7 @@ func (m *Model) dismissQuestion() tea.Cmd {
 	m.replaceRange(card.at, card.lines, []string{
 		muted.Render("? question dismissed — nothing was sent (no ACP question method yet)"),
 	})
-	m.input.Placeholder = m.inputHint()
+	m.input.Placeholder = inputHint
 	m.render()
 	return nil
 }

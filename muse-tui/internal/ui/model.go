@@ -229,6 +229,7 @@ type Start struct {
 // New builds a model around a connected ACP client.
 func New(client *acp.Client, start Start) Model {
 	ti := textinput.New()
+	ti.Placeholder = inputHint
 	ti.Focus()
 	ti.CharLimit = 4000
 	ti.Width = 80
@@ -287,9 +288,6 @@ func New(client *acp.Client, start Start) Model {
 		})
 		m.surfaces.SetDiagnosticsWhere(m.diagnosticsWhere)
 	}
-	// The placeholder depends on the tier, which the motion engine now carries, so
-	// it is set here rather than before the model exists.
-	m.input.Placeholder = m.inputHint()
 	return m
 }
 
@@ -446,7 +444,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// nothing is in flight when the confirmation is waiting.
 			if plan := m.pendingWrite; plan != nil {
 				m.pendingWrite = nil
-				m.input.Placeholder = m.inputHint()
+				m.input.Placeholder = inputHint
 				return m, writeCancelledCmd(*plan)
 			}
 			if escAction(m.working) == actionCancel {
@@ -462,7 +460,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if plan := m.pendingWrite; plan != nil {
 				m.pendingWrite = nil
 				m.input.SetValue("")
-				m.input.Placeholder = m.inputHint()
+				m.input.Placeholder = inputHint
 				if text != "" {
 					m.messages = append(m.messages, m.dim(m.glyphsFor().Text(GlyphMenu)+" "+text))
 				}
@@ -502,7 +500,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.turnStopReason = ""
 			m.step = ""
 			m.stepIndex, m.stepTotal = 0, 0
-			m.input.Placeholder = m.workingHint()
+			m.input.Placeholder = workingHint
 			m.render()
 			return m, tea.Batch(m.sendPromptCmd(text), m.tickCmd())
 		}
@@ -580,7 +578,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.messages = append(m.messages, m.dim(m.glyphsFor().Text(GlyphStop)+" stopped - stopReason: cancelled"))
 		}
 		m.noteDropped()
-		m.input.Placeholder = m.inputHint()
+		m.input.Placeholder = inputHint
 
 		// A queued message is sent when this turn ended normally. After a stop
 		// it is held, because the user just asked for silence; the notice says
@@ -594,7 +592,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.motion = m.motion.With(SignalPulse, SignalClock)
 			m.turnStart = m.nowFunc()
 			m.turnStopReason = ""
-			m.input.Placeholder = m.workingHint()
+			m.input.Placeholder = workingHint
 			m.render()
 			return m, tea.Batch(m.sendPromptCmd(next), m.tickCmd())
 		} else if len(m.queued) > 0 {
@@ -708,7 +706,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The transcript keeps it: a status line is one row and clips, while a
 		// wrapped cause sentence in the scrollback is what makes a failure
 		// diagnosable. The label keeps it from reading as something Muse said.
-		m.messages = append(m.messages, failureStyle.Render("✗ error: "+m.err))
+		// A failed turn is a bubble, not a styled string: the gutter says failed
+		// and the body carries the sentence (design-system 8.1). Both sides are
+		// kept here - swarm-erj.69's rule that the model's own tokens decide the
+		// paint, and swarm-erj.52's failed-bubble form - because the bubble
+		// resolves its roles through m.tokens(), which is the same tier-resolved
+		// palette m.styles is built from.
+		m.messages = append(m.messages, m.failedSay(m.err))
 		m.working = false
 		m.motion = m.motion.Settled()
 		m.render()
@@ -861,6 +865,10 @@ const (
 )
 
 const (
+	// inputHint is the input placeholder while no confirmation is pending.
+	// No ellipsis: it is prose, not truncation, and mono may not draw U+2026.
+	inputHint = "Message Muse  ( /help for commands )"
+
 	fileWriteMethod = "_ai.apothic/muse/device/file_write"
 	// maxWriteChunk is muse-core's MAX_CHUNK_BYTES: the most one file.write
 	// call may carry. A /write payload is never split across chunks.

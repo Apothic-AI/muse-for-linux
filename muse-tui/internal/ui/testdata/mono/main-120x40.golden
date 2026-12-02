@@ -36,6 +36,6 @@
          |                              |                                                                               
          |                              |                                                                               
          |                              |+-----------------------------------------------------------------------------+
-         |                              || > Message Muse...  ( /help for commands )                                   |
+         |                              || > Message Muse  ( /help for commands )                                      |
          |                              |+-----------------------------------------------------------------------------+
-> Menu   |                              |enter send * esc cancel * ctrl+n new * ctrl+t tool chip * ctrl+b column  * send
+> Menu   |                              |enter send - esc cancel - ctrl+n new - ctrl+t tool chip - ctrl+b column  o send

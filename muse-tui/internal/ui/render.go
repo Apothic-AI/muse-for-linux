@@ -5,29 +5,33 @@ package ui
 // models at two tiers may draw the same line differently and must never consult
 // a process global to decide.
 
+import "strings"
+
 // sep is the tier's separator between the parts of a line.
 func (m Model) sep() string { return m.glyphsFor().Text(GlyphSep) }
 
 // ell is the tier's truncation mark.
 func (m Model) ell() string { return m.glyphsFor().Text(GlyphEllipsis) }
 
-// inputHint is the composer's placeholder while nothing is pending. The ellipsis
-// is the tier's, not a pasted "…": a mono placeholder must be ASCII like every
-// other byte in a mono frame.
-func (m Model) inputHint() string {
-	return "Message Muse" + m.ell() + "  ( /help for commands )"
-}
-
-// workingHint is the same placeholder while a turn runs.
-func (m Model) workingHint() string {
-	return "Message Muse" + m.ell() + "  ( queued while it works )"
-}
-
 // dim is the quiet paint used for secondary text.
 func (m Model) dim(s string) string { return m.styles.muted.Render(s) }
 
-// userSay is a line the person typed, with its author named.
-func (m Model) userSay(text string) string { return m.styles.user.Render("you") + "  " + text }
+// userSay is a turn the person typed, drawn as a bubble: role gutter, wrapped
+// body, and no meta row (a typed message has no duration to report).
+func (m Model) userSay(text string) string {
+	return strings.Join(Bubble{Who: "you", Body: text}.
+		Lines(m.tokens(), m.glyphsFor(), m.motionFor(), m.contentWidthOr(0)), "\n")
+}
 
-// museSay is a line the agent said, with its author named.
-func (m Model) museSay(text string) string { return m.styles.assistant.Render("Muse") + "  " + text }
+// museSay is a turn the agent said, drawn as a bubble.
+func (m Model) museSay(text string) string {
+	return strings.Join(Bubble{Who: "Muse", Body: text}.
+		Lines(m.tokens(), m.glyphsFor(), m.motionFor(), m.contentWidthOr(0)), "\n")
+}
+
+// failedSay is a turn that did not complete. The gutter says failed and the body
+// carries the sentence, so a failure is never styled like a reply.
+func (m Model) failedSay(sentence string) string {
+	return strings.Join(Bubble{Who: "Muse", Body: sentence, Failed: true}.
+		Lines(m.tokens(), m.glyphsFor(), m.motionFor(), m.contentWidthOr(0)), "\n")
+}
