@@ -45,7 +45,8 @@ These are acceptance criteria for the whole wizard, not qualities we hope for:
   in place of the agent status, so the one-status-line rule
   (`design-system.md` §1) still holds.
 - **Keys, always shown in the footer:** `enter` continue · `esc` back or cancel ·
-  `r` retry / reopen · `ctrl+c` quit. Mouse support, if added later, is additive.
+  `r` retry / reopen · `ctrl+c` quit. No pointer, here or anywhere else in the
+  shell — that is a decision, not a wait (`design-system.md` §13, `swarm-iocg`).
 - **Alternate screen** is already in use (`muse-tui/main.go` `tea.WithAltScreen`).
   On quit, the final state paragraph is printed to the normal screen so a shell
   user sees what happened.

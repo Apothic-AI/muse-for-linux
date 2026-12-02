@@ -469,8 +469,24 @@ This is the rule set a lane gets wrong most often, so it is stated as absolutes:
 
 - **Minimum usable size: 60×18.** Below that, print one centred sentence saying
   the terminal is too small and what to press (`q` quit) — not a mangled layout.
-- **No mouse-only affordance.** Every clickable has a key. Mouse support, if
-  added, is additive.
+- **No pointer in v1 — a decision (2026-12-02, `swarm-iocg`), not a gap.** No
+  program option turns mouse reporting on (no `tea.WithMouseCellMotion` or
+  `WithMouseAllMotion` in `muse-tui/main.go`'s option list) and no surface
+  handles a pointer message, so nothing in the app is clickable. The shell is
+  keyboard-first end to end: bare letters belong to the composer, every surface
+  key is `alt+<key>`, and the panels take no clicks at all. A clickable control
+  on one screen would therefore be the app's *only* mouse target, and a one-off
+  click no other control shares is worse than an honest key. The app replicates
+  a desktop GUI, but it **is** a terminal program, and a partial pointer path is
+  worse than none because it teaches a person to reach for the mouse where it
+  will not work. `muse-tui/pointer_test.go` fails if a handler appears, so this
+  cannot decay into an accident, and `docs/planning.md` §7 lists a pointer path
+  as not-proven rather than unbuilt. Revisiting it is shell-wide, never
+  per-screen: one pointer model over the rail, the panels, the composer line and
+  the wizard's buttons, with the same words the keys use and a focused-state
+  golden at every tier.
+- **Every clickable has a key.** A rendered affordance that only a pointer could
+  reach is a bug, not a style.
 - **No colour-only meaning** (§2), **no glyph-only meaning** (§6).
 - **Keys are always discoverable**: the footer names the keys that work *now*,
   not a global list. `/help` lists the rest.
