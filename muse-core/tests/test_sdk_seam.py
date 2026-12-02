@@ -60,13 +60,25 @@ def test_the_active_seam_names_its_branch():
 
 def test_a_chosen_stand_in_says_it_was_a_choice_and_not_a_broken_install():
     """Two stand-ins read alike and mean opposite things; the report separates them."""
-    part = sdk_seam.Part("executor", None, sdk_seam.STAND_IN,
-                         sdk_seam.BUNDLE_REASONS["executor"])
+    part = sdk_seam.Part("description", None, sdk_seam.STAND_IN,
+                         sdk_seam.BUNDLE_REASONS["description"])
     line = part.report()
 
     assert "not bundled" in line, line
     assert "--sdk-src" in line, line      # the way to get the real thing
     assert "unavailable" not in line, line
+
+
+def test_a_real_part_that_ships_a_patch_names_it_in_its_report():
+    """``real`` stays two values; the patch is an object, not a caveat."""
+    part = sdk_seam.ACTIVE.executor
+    assert part.branch == sdk_seam.REAL, part.detail
+    assert [p.path for p in part.patches] == ["musegadget/executor.py"]
+
+    line = part.report()
+    assert line.startswith("executor: real musegadget.executor"), line
+    assert "patched" in line, line
+    assert "musegadget/executor.py" in line, line
 
 
 def test_a_present_module_that_cannot_import_names_the_distribution(

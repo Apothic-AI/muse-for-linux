@@ -65,10 +65,19 @@ def declared_distributions() -> set[str]:
 
 
 def shipped_modules() -> dict[str, pathlib.Path]:
-    """Every module muse-core ships: name -> the file that defines it."""
+    """Every module muse-core ships: name -> the file that defines it.
+
+    ``_vendor`` is excluded: those files are upstream's, carried verbatim (or
+    with a provenance-recorded patch), and their import closure is gated by
+    ``test_bundled_sdk.py`` as stdlib-only plus their own ``musegadget``
+    package. Sweeping them here would ask this artifact to declare upstream's
+    internal imports as its own dependencies.
+    """
     root = pathlib.Path(muse_core.__file__).parent
     modules: dict[str, pathlib.Path] = {}
     for path in sorted(root.rglob("*.py")):
+        if "_vendor" in path.relative_to(root).parts:
+            continue
         parts = list(path.relative_to(root).with_suffix("").parts)
         if parts[-1] == "__init__":
             parts = parts[:-1]
@@ -170,7 +179,8 @@ def test_the_bundled_subset_needs_nothing_but_the_standard_library():
 
     for path in modules:
         outside = {name for name in imported_top_levels(path)
-                   if name not in sys.stdlib_module_names}
+                   if name not in sys.stdlib_module_names
+                   and name != "musegadget"}  # the bundle's own package
         assert outside == set(), (
             f"{path.relative_to(vendored)} imports {sorted(outside)}; the "
             "bundled subset must stay stdlib-only or these become "

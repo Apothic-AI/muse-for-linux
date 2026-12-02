@@ -164,57 +164,64 @@ muse-core imports three things from `musegadget` (resolved in `load()`,
 > both to `real`. `tests/test_bundled_sdk.py` asserts the bundled subset is stdlib-only, so the
 > claim can only ever be true of what actually ships.
 
-#### Acceptance criterion 2 of swarm-erj.43 is NOT met by this artifact
+#### Acceptance criterion 2 of swarm-erj.43 — met by swarm-erj.76
 
 The bead asks that a clean venv with only `agent-client-protocol` and `pydantic`
-resolve **both** `executor` and `fileops` as `real`. This artifact resolves
-`fileops` as `real` and reports `executor` as a labelled stand-in. That is a
-deliberate divergence, recorded here rather than papered over:
+resolve **both** `executor` and `fileops` as `real`. `swarm-erj.43` left
+`executor` a labelled stand-in and recorded why; `swarm-erj.76` closed it, and the
+two halves of that were never separable:
 
-The closure of `executor.py` is measured, not guessed. `commands.py`,
-`device_guide.py`, `reaper.py` and `config.py` are all stdlib-only, so bundling
-them costs nothing. **One** import in the closure is third-party:
-`executor.py:41`, `from musegadget.link_client import (...)`, which reaches
-`musegadget.noise` and therefore `cryptography` + `websockets`. `executor.py`
-uses five names from it (`DEFAULT_MODEL_ID`, `DEFAULT_MODEL_NAME`,
-`DeviceDescription`, `MAX_CONTROL_MESSAGE_BYTES`, `REGISTER_ID_BYTES`,
-`encode_message`) and every one of them is inside `Executor.specs`, the
-registration-envelope budget check.
+1. **The lazy import.** The closure of `executor.py` is measured, not guessed.
+   `commands.py`, `device_guide.py`, `reaper.py` and `config.py` are stdlib-only,
+   so bundling them costs nothing. **One** import in the closure is third-party:
+   `executor.py:41`, `from musegadget.link_client import (...)`, which reaches
+   `musegadget.noise` and therefore `cryptography` + `websockets`. All six names it
+   binds are used inside `Executor.specs`, the registration-envelope budget check,
+   so the import now lives there. `Executor.run` - which is all `muse_core.device`
+   calls (`system.run`, `file.read`, `file.write`, `device.health`) - never touches
+   those names, so the patch is behaviour-preserving for every path this app takes.
+2. **The seam that can say so.** `real` still means exactly two values, and a
+   modification is an object rather than a caveat: `Part.patches`, a tuple of
+   `sdk.Patch`. `PROVENANCE.json`'s `modifications` records the path, why, the
+   upstream sha256, the patched sha256 and the unified diff itself. `Part.verify`
+   now, for a part resolved out of `_vendor`: reads the file, requires its sha256 to
+   be the recorded one, requires the set of patches to be the set the provenance
+   names, and for each patch replays the diff **in reverse** and requires the result
+   to hash to the recorded upstream digest. So "shipped = upstream + the named
+   patch, and nothing else" is a property of the bytes, not of a comment. A hand
+   edit that is not in the patch fails the digest check; a doctored digest still has
+   to survive the replay. Both are tests, not claims
+   (`test_a_silently_patched_bundle_file_cannot_be_real`).
 
-So AC2 is reachable, by moving that single import from module scope into
-`Executor.specs`. That is a **modification of an upstream file** - Apache-2.0
-section 4(b) - and it would need an entry in `PROVENANCE.json`'s
-`modifications` with the reason and the diff. `Executor.run`, which is all
-`muse_core.device` calls (`system.run`, `file.read`, `file.write`,
-`device.health`), never touches those names, so the patch is behaviour-
-preserving for every path this app takes.
+Measured, in a throwaway venv installed from the wheel with only the declared
+dependencies: `executor=real fileops=real description=stand-in`, `executor` resolved
+from site-packages, `executor_patches == ["musegadget/executor.py"]`, no
+`cryptography` or `websockets` in `sys.modules` and none in site-packages
+(`test_installed_package.py`).
 
-It was not done here, for a reason that is not effort: the seam's `real` branch
-means *the upstream package imported verbatim*, and `Sdk.verify` enforces that
-claim (`sdk.py`, `Part.verify`). Shipping a patched `executor.py` and reporting
-it `real` without the seam knowing about patches would weaken the strongest
-honesty rule in this repo exactly once - and once is how it stops being a rule.
-Closing AC2 properly therefore needs two things together: the lazy import, and
-a third branch in the seam (`real-patched`, or `real` plus a `patches` field
-that `verify()` checks) so the report can say what actually shipped. That is a
-small bead of its own, not a rider on this one, and it is the leader's call.
+`description` stays a **stand-in** and that is not a divergence to close: it *is*
+`link_client`, and under the service transport the musegadget service owns the Link
+session, so muse-core never builds one. `muse_core.identity` registers the same
+payload itself.
 
-Until then: `fileops` is `real` from bundled, byte-identical upstream code with
-no modifications recorded; `executor` and `description` are `stand-in` with the
-reason naming this exact import. Nothing claims a branch it did not take.
+`specs()` is consequently the one call that still needs the full SDK's Link names.
+Under the service transport the service owns registration, so this is a named
+boundary rather than a regression; it is asserted, not left to be discovered
+(`test_the_bundled_executor_serves_device_commands_without_the_link_stack`).
 
 So:
 
-- **Bundle** `musegadget/__init__.py` (version only), `fileops.py`, `LICENSE`, and
-  `PROVENANCE.json` naming the upstream commit
+- **Bundle** `musegadget/__init__.py`, `fileops.py`, `commands.py`,
+  `device_guide.py`, `reaper.py`, `config.py`, `data/guide.md`, `LICENSE`, the patched
+  `executor.py`, and `PROVENANCE.json` naming the upstream commit
   (`11995aabfb415dd3818a0ab62234b8e0b6da4c46`, 2026-11-30, measured in the clone).
-  Measured cost: **22,311 bytes** uncompressed; the 0.1.0 wheel grows **12,773**
-  deflated bytes (52,381 → 65,154) and nothing is downloaded at first run.
-- **Do not bundle** `executor.py`, `link_client.py`, or anything that reaches them
-  (the closure above). That is where `cryptography` and `websockets` come from, and
-  those two are the entire reason a fresh install needs wheels at all
-  (`planning.md` §6 item 3). The executor's device commands are served by
-  `muse_core/device.py` in-process instead, over the bundled `fileops`.
+  Measured cost after `swarm-erj.76`: **70,414 bytes** uncompressed across the nine
+  bundled files plus the two that are muse-core's own, and the 0.1.0 wheel is
+  **87,534 bytes** (it was 65,154 with `fileops` alone). Nothing is downloaded at
+  first run.
+- **Do not bundle** `link_client.py` or anything that reaches the Noise stack. That
+  is where `cryptography` and `websockets` come from, and those two are the entire
+  reason a fresh install needs wheels at all (`planning.md` §6 item 3).
 - **Retire the `description` part under the service transport**
   (`§3`): when the service registers the device, muse-core never builds a
   `LinkSession` and never needs `DeviceDescription`. The seam keeps three part names
