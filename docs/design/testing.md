@@ -158,3 +158,30 @@ everything else byte-identical — plus a scan that fails a hand-typed label at 
 
 The corollary for a screen: when the remedy catalogue and the handler live in different packages,
 the catalogue owns both the word and the meaning, and the screen may only choose among them.
+## The floor
+
+A test can only certify the property it NAMES, and every property has a neighbour it cannot see. Four guards
+in this space passed the thing they were built to catch, each blind in a different direction:
+
+- **Containment is blind to grammar.** A check that the sentence contains the action's label passes a sentence
+  nobody can read — `…(record version 0, this build reads 1), or start the install over`, where the `or`
+  had nothing to be the alternative of. The neighbour: is it a sentence at all?
+- **A fixture is blind to the author** (rule 7) — it agrees with the belief it was written from.
+- **A negative assertion is blind to absence** (rules 8 and 9) — a phrase list measures what someone remembered,
+  and a zero value is satisfied by everything, including by a bug.
+- **The tier invariant is blind to a caller** (`swarm-z4qj`) — a frame recorded at all four tiers is coverage of
+  the RECORDING, and six families had no test that drew them.
+
+So treat green as a floor. When a guard is written, write down what it cannot see — the shape check above names
+its own limit in its comment (a fact containing a full stop would satisfy it early; the journal's facts are
+integers). A guard whose blind spot is written down is a guard; one whose blind spot is assumed away is a
+hopefully-placed assertion with a good red proof.
+**A red proof's own instrument can lie.** Both of these happened inside one bead (`swarm-lln6`), and
+both were caught only by insisting the mutation actually fail:
+
+- The planted orphan was `sleep 30 <stateDir>`, which exits instantly because `sleep` rejects a second
+  operand — so the scan found nothing and the clause *passed*. The plant is now
+  `sh -c 'sleep 30' <stateDir>`, which survives with the needle in argv. A plant that dies before the
+  check is a negative assertion satisfied by absence (rule 9) wearing a mutation's clothes.
+- A `git checkout` of the double reverted the uncommitted work it was meant to be proving. Commit before
+  mutating, and keep a copy; a red proof that can destroy the thing it proves is an instrument risk.
