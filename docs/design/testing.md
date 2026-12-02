@@ -69,3 +69,27 @@ list went from 20 entries to empty.
 Assertions that live behind a tag nobody types are decoration. Either promote them into the
 default suite with a deterministic proof, or name them as debt. `-short` is the escape hatch for
 iteration; it is not a second tag.
+## 7. The fixture is the usual place a test lies
+
+A test's own arrangements are the most likely thing in it to be wrong, because they are written by
+the same person who believes the code is right, and nothing checks them. The failure is not random:
+the fixture is written in the SAME vocabulary as the bug, so it agrees with the bug.
+
+Three instances in two days, all caught by a guard rather than a reading:
+
+- A token fixture was **89 characters** because it counted a prefix that the sink does not count.
+  The token rule was data (`config.py`'s shape); the fixture was hand-written prose about the rule.
+- A resumption assertion compared `StartedAt` — a field a deliberately *blocked* record keeps. The
+  assertion agreed with the wrong belief that resumption means "started again".
+- A case in the new `DeviceName` guard mapped `exactly6` to a bare `MuseGadget`: **a name-shaped
+  expectation inside the test written for the bug about name-shaped values.**
+
+Two habits follow. First, **derive the expectation from the property, not from an example**: if the
+rule is "six trailing hex digits", assert the property over a deliberately awkward input set
+(empty, separators, the old answer, a valid value, a too-long value) so the guard fails for inputs
+nobody thought of — that is precisely how both of the last two were caught. Second, when a fixture
+and the code disagree, **suspect the fixture first** and say so in the report; a lane that reports
+its own fixture being wrong is a lane whose green means something.
+
+The corollary for reviews: reading a green suite tells you the fixture was satisfied. It does not
+tell you the fixture was right, and no amount of repetition will.
