@@ -249,7 +249,11 @@ func failure(class Class, sentence string, remedies ...Remedy) Failure {
 func JournalFailureFor(err error) (Failure, bool) {
 	var mismatch *VersionMismatch
 	if errors.As(err, &mismatch) {
-		sentence := fmt.Sprintf("This machine's install record was written by an older Muse (record version %d, this build reads %d), or start the install over; starting over keeps the record.", mismatch.Found, mismatch.Want)
+		// The fact is its own sentence, then the instruction: "), or start the
+		// install over" had nothing to be the alternative of, because the
+		// parenthetical is not a clause a person can choose between (wizard read
+		// it back verbatim). Grammar is not something a containment test can see.
+		sentence := fmt.Sprintf("This machine's install record was written by an older Muse (record version %d, this build reads %d). Start the install over; starting over keeps the record.", mismatch.Found, mismatch.Want)
 		if mismatch.Newer {
 			// "Install the newer Muse", not "update the app": this build has no
 			// update path, and naming a mechanism the app does not have is the

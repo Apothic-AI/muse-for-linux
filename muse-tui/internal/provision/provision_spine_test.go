@@ -2236,6 +2236,15 @@ func TestTheJournalFactsCarryCatalogueWordsAndKinds(t *testing.T) {
 				t.Fatalf("the sentence does not name the action %q it offers:\n%s",
 					got.Label, failure.Sentence)
 			}
+			// Containment is a property of the string; grammar is a property of the
+			// sentence, and a containment test cannot see the difference between
+			// "X). Start it over" and "X), or start it over" - the second has
+			// nothing to be the alternative of. The instruction must therefore
+			// begin after a completed sentence, not inside the fact's own clause.
+			if !instructionFollowsAFullStop(failure.Sentence, got.Label) {
+				t.Fatalf("the instruction %q is spliced into the fact rather than following it:\n%s",
+					got.Label, failure.Sentence)
+			}
 			// And it must not name a mechanism this build does not have: there is
 			// no in-app update path, so the sentence says "install", not "update".
 			if strings.Contains(failure.Sentence, "Update the app") {
@@ -2317,4 +2326,24 @@ func sentenceNamesAction(sentence string, kind Kind) bool {
 		return true // no marker defined for this act; the label check still applies
 	}
 	return strings.Contains(strings.ToLower(sentence), want)
+}
+
+// instructionFollowsAFullStop says whether the action's words begin after the fact
+// has finished being a sentence. It is a SHAPE check, the neighbour of the
+// containment check above: containment says the sentence names the action, this says
+// the sentence can be read aloud. "…reads 1), or start the install over" passes
+// containment and fails this, which is exactly how the older sentence shipped once.
+//
+// The rule is deliberately weak enough to permit both good forms - "Fact. Act;
+// reason." and "Fact. Do A, or do B; reason." - and strong enough to reject an
+// instruction introduced from inside a parenthetical clause. Limitation: a fact
+// sentence that itself contains a full stop (a version like 0.1.0) would satisfy it
+// early; the journal's facts are integers, so this holds today and the comment is
+// here so the next person sees the edge rather than trusting it blindly.
+func instructionFollowsAFullStop(sentence, label string) bool {
+	i := strings.Index(strings.ToLower(sentence), strings.ToLower(label))
+	if i < 0 {
+		return false
+	}
+	return strings.Contains(sentence[:i], ".")
 }
