@@ -133,3 +133,28 @@ So assert the positive artifact of the failure: a stopped run, an untouched file
 value with its fields, a count of zero *spawns* rather than an absence of output. The same rule
 killed the "did the dialog appear" temptation — there is no artifact, so there is no proof, so it
 stays named as UNPROVEN rather than asserted by silence.
+
+## 10. A remedy's label and its kind are two facts, and only one of them was tested
+
+Any surface that offers recovery has two things per button: the sentence a person reads and the action
+the button performs. A test that asserts the sentence proves only that the sentence was typed.
+
+Instance (found by reading, not by a failing test — the suite was green): the provisioning screen
+labelled a remedy "start the install over" for an older and for a damaged record, and wired both to
+`provision.DeleteCacheEntry`, which removes one download cache entry and leaves `provisioning.json`
+untouched. Pressing it rediscovers the same damage. The label was right; the kind was a different
+fact, and nothing compared them.
+
+The third instance of one family in a single week, with `swarm-tugt` (a suffix-less device name that
+names nothing) and `swarm-otte` (copy naming a key no screen binds): **a value that looks like the
+right thing and names something else**. All three were invisible to a green suite because the suite
+checked the wording.
+
+Two shapes that fix it. **Single source**: the label comes from the kind's own catalogue entry, as
+claim words come from `claims.go` and outcome sentences from `SentenceFor`, so a call site cannot
+invent wording that describes an effect it does not have. **Effect test**: every kind has a test
+that PRESSES it and asserts what the sentence promised — the journal archived, the cache entry gone,
+everything else byte-identical — plus a scan that fails a hand-typed label at a call site.
+
+The corollary for a screen: when the remedy catalogue and the handler live in different packages,
+the catalogue owns both the word and the meaning, and the screen may only choose among them.
