@@ -48,11 +48,14 @@ const fiducialsDir = "fixtures"
 // bead that owns its files. A new file inside one of these directories is still
 // reported; the exemption is about the migration being deferred, not about the
 // directory being allowed to grow.
-// EMPTY since swarm-erj.55/.33/.71 migrated the last three families: surfaces,
-// wizard and width all record through frame() into testdata/<tier>/ now, so every
-// frame in the tree is one the coverage, parity and escape assertions can see. The
-// map stays because the guard's other edge (a new directory must be named with its
-// owner) is what stops a fourth convention appearing.
+// EMPTY. wizard/ came off when swarm-erj.65 closed (its frames are recorded at all
+// four tiers through the one recorder), and surfaces/ and width/ came off with
+// swarm-erj.55/.33/.71: every family in the tree records through frame() into
+// testdata/<tier>/ now, so every frame is one the coverage, parity and escape
+// assertions can see. The map stays because the guard's other edge - a new
+// directory must be named with its owner - is what stops a fourth convention
+// appearing, and a stale entry failing here is what tells the next lane to delete
+// an excuse rather than leave it behind.
 var legacyGoldenFamilies = map[string]string{}
 
 // expectedGoldenPath is the sentence a stray frame gets: where it should live.
