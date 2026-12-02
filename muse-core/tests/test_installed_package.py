@@ -110,6 +110,12 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     with zipfile.ZipFile(wheel) as archive:
         carried = set(archive.namelist())
     for name in ("muse_core/_vendor/musegadget/fileops.py",
+                 "muse_core/_vendor/musegadget/executor.py",
+                 "muse_core/_vendor/musegadget/commands.py",
+                 "muse_core/_vendor/musegadget/device_guide.py",
+                 "muse_core/_vendor/musegadget/reaper.py",
+                 "muse_core/_vendor/musegadget/config.py",
+                 "muse_core/_vendor/musegadget/data/guide.md",
                  "muse_core/_vendor/musegadget/LICENSE",
                  "muse_core/_vendor/PROVENANCE.json"):
         assert name in carried, (name, sorted(carried))
@@ -153,7 +159,12 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     #     bundle is what answers and not the developer clone beside it.
     seam = _run([str(python), "-c",
                  "import json, sys, muse_core.sdk as s;"
+                 "s.ACTIVE.verify();"
                  "print(json.dumps({"
+                 " 'executor': s.ACTIVE.executor.branch,"
+                 " 'executor_file': s.ACTIVE.executor.impl.__file__,"
+                 " 'executor_patches': [p.path for p in"
+                 "     s.ACTIVE.executor.patches],"
                  " 'fileops': s.ACTIVE.fileops.branch,"
                  " 'fileops_file': s.ACTIVE.fileops.impl.__file__,"
                  " 'problems': s.bundle_problems(),"
@@ -163,6 +174,11 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
                  " 'link_client': 'musegadget.link_client' in sys.modules}))"],
                 cwd=str(tmp_path), env=env)
     resolved = json.loads(seam.stdout.strip().splitlines()[-1])
+    # swarm-erj.76: the patched executor is the bundle's, not a checkout's, and
+    # verify() inside this process replayed the named patch against the bytes.
+    assert resolved["executor"] == "real", resolved
+    assert str(venv) in resolved["executor_file"], resolved
+    assert resolved["executor_patches"] == ["musegadget/executor.py"], resolved
     assert resolved["fileops"] == "real", resolved
     assert str(venv) in resolved["fileops_file"], resolved
     assert resolved["problems"] == [], resolved

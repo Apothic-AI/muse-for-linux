@@ -245,36 +245,43 @@ against an unbounded spec installs and then cannot import.
 builds the wheel, installs it into a throwaway venv, and runs `--version` and a
 mock headless conversation from that venv with the source tree off `sys.path`.
 
-### The gadget SDK ships inside the artifact (swarm-erj.43)
+### The gadget SDK ships inside the artifact (swarm-erj.43, swarm-erj.76)
 
-Nothing has to be cloned for `device.file_read` / `device.file_write`: the
-wheel carries `musegadget/fileops.py` verbatim under `muse_core/_vendor/`,
-with the upstream **LICENSE** beside it and a **PROVENANCE.json** recording
-the upstream repo, the commit (`11995aab`), and the sha256 of every file
-copied. `tests/test_bundled_sdk.py` asserts the copy is unmodified and that it
-imports nothing but the standard library, so the bundle adds no dependency.
+Nothing has to be cloned for `device.file_read` / `device.file_write` /
+`system.run` / `device.health`: the wheel carries the SDK modules muse-core
+actually imports under `muse_core/_vendor/`, with the upstream **LICENSE**
+beside them and a **PROVENANCE.json** recording the upstream repo, the commit
+(`11995aab`), the sha256 of every file copied, and — for the one file that is
+modified rather than copied — the diff itself.
 
-Cost, measured: the five bundled files are **22,311 bytes** uncompressed
-(`LICENSE` 11,326, `fileops.py` 7,413, `PROVENANCE.json` 2,304, the two
-`__init__.py` 647 + 621), and the wheel grows **12,773 bytes** once they are
-deflated (52,381 -> 65,154, same content otherwise). There is no download and
-no network step: the subset travels in the artifact or not at all.
-
-The subset is deliberately *partial*, and each missing part says so as a
-**choice** rather than as a broken install:
+Cost, measured: **70,414 bytes** uncompressed across the nine bundled files plus
+the two that are muse-core's own (`PROVENANCE.json`, `__init__.py`), and the
+0.1.0 wheel is **87,534 bytes**. There is no download and no network step: the
+subset travels in the artifact or not at all.
 
 | Seam part | Branch in a shipped install | Why, and what it means |
 | --- | --- | --- |
 | `fileops` | **real** | Bundled: stdlib-only, so it costs nothing to carry. |
-| `executor` | **stand-in** (`not bundled: ...`) | `executor.py` imports `musegadget.link_client` at module level (`executor.py:41`), and the Link client needs `cryptography` + `websockets`. Bundling it would make the SDK's crypto stack this app's dependencies. `system.run` answers from `muse_core.device` instead. |
+| `executor` | **real, patched** — `musegadget/executor.py` | Upstream imports `musegadget.link_client` at module scope (`executor.py:41`), and that reaches `cryptography` + `websockets`. The patch moves that import into `Executor.specs`, its only user, and changes nothing else — so `Executor.run`, which is every command this app makes, needs no crypto stack. This is **one named modification of an upstream file** (Apache-2.0 §4(b)), recorded in `PROVENANCE.json` with the upstream digest, the patched digest and the diff. |
 | `description` | **stand-in** (`not bundled: ...`) | It *is* `link_client`. Under `--transport service` the running `musegadget` service owns the Link session, so muse-core never builds a `LinkSession` and never needs `DeviceDescription`; `muse_core.identity` registers the same payload itself. |
+
+`real` stays exactly two values, and a modification is an object rather than a
+caveat: a part resolved out of `_vendor` carries `Part.patches`, and
+`Part.verify` reads the file, requires its sha256 to be the recorded one,
+requires the patch set to be the set the provenance names, and replays each diff
+**in reverse** — the result must hash to the recorded upstream digest. So
+"upstream plus the named patch, and nothing else" is a property of the bytes, and
+a hand edit fails even if someone doctors the recorded digest
+(`tests/test_bundled_sdk.py::test_a_silently_patched_bundle_file_cannot_be_real`).
 
 So the shipped runtime dependency set is exactly **`agent-client-protocol` +
 `pydantic`** — `muse-core` declares nothing else, and a fresh venv with only
-those two imports the core and resolves `fileops` as real. `tests/
-test_declared_dependencies.py` asserts the negative (no `musegadget`,
-`cryptography` or `websockets` in `[project].dependencies`) and asserts the
-bundle stays stdlib-only, so the two cannot drift apart.
+those two imports the core and resolves `executor` and `fileops` as real, with no
+`cryptography` and no `websockets` in `sys.modules` or in site-packages
+(`tests/test_installed_package.py`). `tests/test_declared_dependencies.py`
+asserts the negative (no `musegadget`, `cryptography` or `websockets` in
+`[project].dependencies`) and asserts the bundle's closure stays stdlib-only, so
+the two cannot drift apart.
 
 ### What the app asks for at first run instead
 
@@ -283,11 +290,12 @@ Two things, and both are the *service*'s, not this package's:
 1. **The musegadget service**, for anything live. Its own installer installs
    it into `/opt/musegadget` and that is where `cryptography`, `websockets`,
    BlueZ and root live. Mock mode needs none of it.
-2. **A developer checkout**, only for the two parts above and only via the
-   explicit flag: `--sdk-src PATH` (or the deprecated `MUSE_GADGET_SDK_SRC`,
-   which warns once on stderr). Without it those parts report `stand-in` and
-   say why; no code silently reaches for a clone in somebody's home,
-   `PYTHONPATH`, or a directory that happens to exist.
+2. **A developer checkout**, only for `description` (and for `Executor.specs`,
+   which needs the Link names to measure the registration envelope) and only via
+   the explicit flag: `--sdk-src PATH` (or the deprecated `MUSE_GADGET_SDK_SRC`,
+   which warns once on stderr). Without it those report `stand-in` and say why;
+   no code silently reaches for a clone in somebody's home, `PYTHONPATH`, or a
+   directory that happens to exist.
 
 The direct `--transport real` path still needs a full SDK, because it opens
 the Link itself. When it is missing, the error names what to install and the
