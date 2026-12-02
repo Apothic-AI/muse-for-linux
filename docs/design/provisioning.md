@@ -452,9 +452,11 @@ would have left the damaged record exactly where it was.
 
 The unreadable case offers **no action at all**, and the catalogue says so rather than
 inventing one: the bytes were never seen, so there is nothing to archive, reset or delete,
-and no button this build can honestly offer. The sentence names the file (the screen
-appends `provision.Path`, which is a fact rather than prose), and `Validate` allows an
-empty remedy list for this one class only.
+and no button this build can honestly offer. The record's location is a **field on the failure**
+(`Failure.File`, filled by `JournalFailureForAt`), never part of the sentence: a path
+inside prose wraps with it, and at 60 columns that produced two half-paths pointing at
+neither. The catalogue owns the fact, the screen owns the row (middle-clipped, one row,
+pinned at 80/60/40). `Validate` allows an empty remedy list for this one class only.
 ### 4.2 What the user sees
 
 Each step emits `progressMsg{step, done, total, detail}`; the TUI renders a step list
