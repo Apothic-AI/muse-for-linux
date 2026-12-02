@@ -223,7 +223,7 @@ Each step below gives: **detection**, **screen** (exact copy), **action**,
   ────────────────────────────────────────────────────────────────────────────
   Installing what Muse needs. This runs once.
 
-  ▊▊▊▊▊▊▁▁▁▁  6/9 · installing musegadget · 1m12s
+  ▊▊▊▊▊▊▁▁▁▁▁  6/7 · installing musegadget · 1m12s
   ● python environment
   ● musegadget package and wheels
   ● Bluetooth service settings
@@ -250,7 +250,7 @@ Each step below gives: **detection**, **screen** (exact copy), **action**,
 
 - **Waiting state:** W-04 (determinate: named phases, no fake percentage).
 - **Resume/cancel:** phases completed are recorded; resume continues at the first
-  incomplete phase. Cancel reports `stopped after 6 of 9 steps · press l to link when you're ready`.
+  incomplete phase. Cancel reports `stopped after 6 of 7 steps · press l to link when you're ready`.
 - **Mock:** provisioning still runs (the app needs a core even for mock) but the
   screen says `installing runtime — mock link stays available the whole time` so a
   developer is never blocked from the mock path.

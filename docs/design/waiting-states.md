@@ -131,7 +131,7 @@ Each entry: screen shape, animation, copy, slow-state change, exit, failure.
 ```
 Installing what Muse needs. This runs once.
 
-▊▊▊▊▊▊▁▁▁▁  6/9 · installing musegadget · 1m12s
+▊▊▊▊▊▊▁▁▁▁▁  6/7 · installing musegadget · 1m12s
 ● python environment        ok   8s
 ● musegadget + wheels       ok   41s
 ● Bluetooth settings        ok   2s
@@ -145,7 +145,7 @@ Installing what Muse needs. This runs once.
 - Elapsed on the header row; per-phase durations when done.
 - Slow state (> 2 min in one phase): `still installing musegadget · 2m10s · this is one large download · nothing to do`.
 - Cancel: stops the phase, keeps completed phases, reports
-  `stopped after 6 of 9` (see `wizard.md` §8).
+  `stopped after 6 of 7` (see `wizard.md` §8).
 
 ### W-06b Pairing window
 
@@ -304,7 +304,7 @@ upload so an oversized file is refused before it leaves the client.
 | Wait | Status line |
 | --- | --- |
 | start | `● starting muse-core… · 1s` |
-| provisioning | `▊▊▊▊▊▊▁▁▁▁ 6/9 · installing musegadget · 1m12s · nothing to do` |
+| provisioning | `▊▊▊▊▊▊▁▁▁▁ 6/7 · installing musegadget · 1m12s · nothing to do` |
 | elevation | `● waiting for system approval · 8s · esc to cancel` |
 | pairing | `● waiting for your phone · 1m12s · 8m48s left · r reopens` |
 | registration | `● connecting · 6s · 10s timeout · esc to stop` |
