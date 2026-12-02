@@ -192,3 +192,7 @@ both were caught only by insisting the mutation actually fail:
   quit), and without escalation it fails by naming a hang — *the program did not exit within 30 s* —
   because the app waits forever on a core that will not die. A red proof that passes is a broken
   instrument, not a strong result.
+- **A red proof of code you did not write is the one worth having.** A claim like "it goes through the same
+  path" can be argued satisfied by READING; only the mutation makes it a fact. In `swarm-z1hj` the demotion
+  came free from `Resume`'s existing `trustedUpTo`, so the bead's "demote the same way expiry does" could
+  have been closed on inspection — removing the demotion proved it instead.
