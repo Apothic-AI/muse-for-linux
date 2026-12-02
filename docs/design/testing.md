@@ -1,0 +1,71 @@
+# Testing rules
+
+These are not style preferences. Each one exists because a defect got through, or because a
+test told us something untrue for a while. The instance count is named so a reader can tell a
+principle from a habit.
+
+## 1. A single sample of a second fact measures the scheduler, not the behaviour
+
+**Three instances so far, all in this space.** `swarm-erj.36` closed `Exited()` on stdout EOF
+before the reaper had recorded the wait status, so a crash was described as "stopped answering".
+`swarm-erj.39` read `/proc/<pid>/cmdline` during the fork/exec window, where it shows the
+parent's argv or nothing at all, and turned that into the permanent verdict "not ours".
+`swarm-1hw9` read `DiagnosticsErr()` the instant the stderr ring had a line, while
+`io.MultiWriter(ring, sink)` records the error only after `w.Write` returns — so a read in
+between saw "not yet failed" and called it "did not fail".
+
+The shape is the same every time: one fact is observed, and a second fact that is true *slightly
+later* is inferred from it. The window is a few instructions, so the test fails once in
+thousands of loaded runs and passes for ever in isolation.
+
+**The acceptance instrument for this class is not repetition.** Repetition cannot distinguish
+before from after here: `swarm-1hw9`'s old code passed 10,100 loaded runs. What works:
+
+1. **A state probe.** Spin on the exact transient — both facts, one still false — and prove it
+   exists. `swarm-1hw9` caught its window in 1 of 200 spawns. A rare defect is findable by
+   observing the *state* and invisible to observing the *outcome*.
+2. **Two mutations failing in opposite directions**, so the assertion binds to both facts
+   (the capture must continue *and* the error must be recorded).
+3. **An assertion of the property the test's name claims.** `...DoesNotBreakTheClient` now
+   writes a marker after the failure and requires it to reach the ring.
+4. **Repetition anyway**, but its only claim is "the new shape is not itself flaky".
+
+Corollary for product code: an unreadable observation is not a negative verdict. `ReapUnknown`
+keeps the record so the next launch looks again, because "I could not look" must not become
+"there was nothing to find".
+
+## 2. Verify the merged tree, never the branch tip
+
+A lane's "11 packages ok" describes a tree that is missing whatever landed after it branched. A
+green lane tip and a red merge is not a rare accident — it happened here when a coverage
+assertion written against one tree met a lane that had recorded its frames at two tiers.
+
+The rule applies to the leader too: verify at the object, then verify again after the merge, and
+treat "the count looked low" as a signal to look rather than a rounding artefact.
+
+## 3. A ratio is not proof; a count is not a claim
+
+Promoted clauses must be proven stable **inside the full parallel suite**, not with `-run`, and
+the count must be reported. `-count=20` of one test says nothing about the same test under load,
+which is the only mode that breaks them.
+
+## 4. A red proof must be a real mutation of the thing under test
+
+Removing a `Truncate` call that the formatter already makes redundant, or reverting a literal on
+a code path that never runs, produces a "red proof" that proves nothing. Two mutations that
+SURVIVED are a better report than ten that failed: they say which assertions are load-bearing.
+When a proof cannot be produced, say so — a latent defect reported as latent is worth more than
+a manufactured failure.
+
+## 5. A ratchet, never an exemption
+
+When a rule cannot hold for every file yet, the exception goes in a named list that (a) reports
+debt with its owning bead, (b) **fails if it grows**, and (c) **fails when an entry becomes
+satisfiable**, so it can only shrink. The golden directory migration used exactly this and the
+list went from 20 entries to empty.
+
+## 6. A gate nobody runs is not a gate
+
+Assertions that live behind a tag nobody types are decoration. Either promote them into the
+default suite with a deterministic proof, or name them as debt. `-short` is the escape hatch for
+iteration; it is not a second tag.
