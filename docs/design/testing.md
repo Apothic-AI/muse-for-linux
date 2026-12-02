@@ -185,3 +185,10 @@ both were caught only by insisting the mutation actually fail:
   check is a negative assertion satisfied by absence (rule 9) wearing a mutation's clothes.
 - A `git checkout` of the double reverted the uncommitted work it was meant to be proving. Commit before
   mutating, and keep a copy; a red proof that can destroy the thing it proves is an instrument risk.
+- The obstruction itself can depend on the thing it is testing: a fake core that ignored `SIGTERM` also exited
+  on stdin EOF, so it died when the app died and the clause PASSED with the app's escalation removed
+  entirely. It now outlives its input (sleeps forever after the scan loop), and the honest picture appears:
+  with the shipped teardown the clause passes and SPENDS the grace (7.97 s against 5.7 s for an ordinary
+  quit), and without escalation it fails by naming a hang — *the program did not exit within 30 s* —
+  because the app waits forever on a core that will not die. A red proof that passes is a broken
+  instrument, not a strong result.
