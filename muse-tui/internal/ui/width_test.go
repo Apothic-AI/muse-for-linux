@@ -187,7 +187,10 @@ func TestLongReplyGolden(t *testing.T) {
 		if !containsWordRun(strings.Fields(content), strings.Fields(longReply())) {
 			t.Fatalf("%dx%d reply: the message is not fully present after wrapping", size[0], size[1])
 		}
-		checkGolden(t, filepath.Join("width", "reply-"+itoa(size[0])+"x"+itoa(size[1])+".golden"), content)
+		// The frame is the stripped transcript, so the tier is the one the model
+		// was built at; the width it claims is the size under test.
+		draw := func(Tokens, Glyphs, Motion) []string { return splitView(content) }
+		frame(t, Tier256, size[0], "reply-"+itoa(size[0])+"x"+itoa(size[1]), draw)
 	}
 }
 
@@ -206,7 +209,8 @@ func TestLongTokenGolden(t *testing.T) {
 		if !strings.Contains(joined, longToken()) {
 			t.Fatalf("%dx%d token: the URL is not recoverable by joining the lines", size[0], size[1])
 		}
-		checkGolden(t, filepath.Join("width", "token-"+itoa(size[0])+"x"+itoa(size[1])+".golden"), content)
+		draw := func(Tokens, Glyphs, Motion) []string { return splitView(content) }
+		frame(t, Tier256, size[0], "token-"+itoa(size[0])+"x"+itoa(size[1]), draw)
 	}
 }
 

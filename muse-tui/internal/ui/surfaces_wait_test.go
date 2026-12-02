@@ -261,6 +261,6 @@ func devicesSourceStatus(t *testing.T) DeviceStatus {
 func TestGoldenDevicesLoadingInTheShell(t *testing.T) {
 	m := loadingModel(t, Tier256, 100, 28)
 	frame(t, Tier256, 100, "shell-devices-loading", func(Tokens, Glyphs, Motion) []string {
-		return lines(trimmed(m.View()))
+		return splitView(trimmed(m.View()))
 	})
 }

@@ -315,7 +315,7 @@ func TestGoldenDevicesFirstReadFailure(t *testing.T) {
 	})
 	m, cmd := press(t, m, altKey('d'))
 	m = deliver(t, m, cmd)
-	frame(t, Tier256, 100, "shell-devices-failed", func(Tokens, Glyphs, Motion) []string { return lines(trimmed(m.View())) })
+	frame(t, Tier256, 100, "shell-devices-failed", func(Tokens, Glyphs, Motion) []string { return splitView(trimmed(m.View())) })
 }
 
 // An unavailable surface in the shell: its layout and its gap sentence, with the

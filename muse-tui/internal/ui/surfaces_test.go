@@ -244,7 +244,7 @@ func TestSurfaceGoldens(t *testing.T) {
 	// empty panel.
 	s := testSurfacesMono(mockFacts())
 	s.Open(SurfaceDevices)
-	frame(t, TierMono, 72, "devices-loading", func(Tokens, Glyphs, Motion) []string { return lines(s.View()) })
+	frame(t, TierMono, 72, "devices-loading", func(Tokens, Glyphs, Motion) []string { return splitView(s.View()) })
 
 	mockRead := testSurfaces(mockFacts())
 	mockRead.Open(SurfaceDevices)
@@ -259,7 +259,7 @@ func TestSurfaceGoldens(t *testing.T) {
 	failedRead := testSurfacesMono(mockFacts())
 	failedRead.Open(SurfaceDevices)
 	failedRead.Apply(devicesMsg{status: failedStatus(t)})
-	frame(t, TierMono, 72, "devices-error", func(Tokens, Glyphs, Motion) []string { return lines(failedRead.View()) })
+	frame(t, TierMono, 72, "devices-error", func(Tokens, Glyphs, Motion) []string { return splitView(failedRead.View()) })
 
 	settings := testSurfaces(mockFacts())
 	settings.Open(SurfaceSettings)
