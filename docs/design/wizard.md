@@ -223,7 +223,7 @@ Each step below gives: **detection**, **screen** (exact copy), **action**,
   ────────────────────────────────────────────────────────────────────────────
   Installing what Muse needs. This runs once.
 
-  ▊▊▊▊▊▊▁▁▁▁  6/9 · installing musegadget · 1m12s
+  ▊▊▊▊▊▊▁▁▁▁▁  6/7 · installing musegadget · 1m12s
   ● python environment
   ● musegadget package and wheels
   ● Bluetooth service settings
@@ -250,7 +250,7 @@ Each step below gives: **detection**, **screen** (exact copy), **action**,
 
 - **Waiting state:** W-04 (determinate: named phases, no fake percentage).
 - **Resume/cancel:** phases completed are recorded; resume continues at the first
-  incomplete phase. Cancel reports `stopped after 6 of 9 steps · press l to link when you're ready`.
+  incomplete phase. Cancel reports `stopped after 6 of 7 steps · press l to link when you're ready`.
 - **Mock:** provisioning still runs (the app needs a core even for mock) but the
   screen says `installing runtime — mock link stays available the whole time` so a
   developer is never blocked from the mock path.
@@ -376,6 +376,13 @@ never shows a password field.
     `MuseGadget` + the last six hex digits of the Bluetooth address, uppercase
     (`identity.py:46,96-99`), rendered as `MuseGadget-<PRODUCT>-XXXXXX` when the
     SDK reports a catalog product name.
+  - **The suffix is the discriminator, so there is no fallback name.** When six
+    trailing hex digits cannot be read the mechanics return no name at all and the
+    screen uses a PRONOUN: "Wait for your gadget to appear, then tap it." A
+    suffix-less "MuseGadget" is name-shaped but names nothing — no phone can show
+    it — so instructing someone to look for it would send them hunting a device
+    that cannot exist, and invite them to tap the wrong one. `swarm-tugt`; the
+    rule is `testing.md:33` applied to a name rather than to a verdict.
   - **Exactly one name is shown.** If the identity file is unreadable the wizard
     shows a failure, not a guessed name.
 - **Screen (paired, provisioning the device)**
