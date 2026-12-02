@@ -376,6 +376,13 @@ never shows a password field.
     `MuseGadget` + the last six hex digits of the Bluetooth address, uppercase
     (`identity.py:46,96-99`), rendered as `MuseGadget-<PRODUCT>-XXXXXX` when the
     SDK reports a catalog product name.
+  - **The suffix is the discriminator, so there is no fallback name.** When six
+    trailing hex digits cannot be read the mechanics return no name at all and the
+    screen uses a PRONOUN: "Wait for your gadget to appear, then tap it." A
+    suffix-less "MuseGadget" is name-shaped but names nothing — no phone can show
+    it — so instructing someone to look for it would send them hunting a device
+    that cannot exist, and invite them to tap the wrong one. `swarm-tugt`; the
+    rule is `testing.md:33` applied to a name rather than to a verdict.
   - **Exactly one name is shown.** If the identity file is unreadable the wizard
     shows a failure, not a guessed name.
 - **Screen (paired, provisioning the device)**
