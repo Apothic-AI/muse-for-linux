@@ -51,19 +51,17 @@ func waitLine(w Wait, tier Tier, width int) string {
 	return w.Line(NewTokens(tier, Dark), GlyphsFor(tier), NewMotion(tier, false), width)
 }
 
-// TestWaitGolden renders every fixture at mono and 256 through the shared
-// recorder. The goldens are the reviewable record of the copy: if a sentence
-// changes, the diff says which state changed and how.
-//
-// The mono escape and ASCII properties this test used to assert inline are the
-// recorder's now, for every frame: it names the rune and the line instead of
-// only the rune.
+// TestWaitGolden renders every fixture at all four tiers and compares it to a
+// checked-in golden. The goldens are the reviewable record of the copy: if a
+// sentence changes, the diff says which state changed and how. Recording goes
+// through the one recorder (swarm-51sj), so the tier is in the path.
 func TestWaitGolden(t *testing.T) {
-	for _, tier := range []Tier{TierMono, Tier256} {
-		frame(t, tier, 80, "wait", func(tk Tokens, g Glyphs, mo Motion) []string {
-			var lines []string
+	for _, tier := range allTiers {
+		tier := tier
+		frame(t, tier, 80, "wait-lines", func(Tokens, Glyphs, Motion) []string {
+			lines := make([]string, 0, len(waitFixtures()))
 			for _, f := range waitFixtures() {
-				lines = append(lines, f.w.Line(tk, g, mo, 80))
+				lines = append(lines, waitLine(f.w, tier, 80))
 			}
 			return lines
 		})

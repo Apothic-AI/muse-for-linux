@@ -23,8 +23,14 @@ func mockFacts() SessionFacts {
 // testSurfacesMono is testSurfaces drawing at the mono tier: the tier whose frames
 // must be ASCII only (swarm-mueb).
 func testSurfacesMono(facts SessionFacts) *Surfaces {
+	return testSurfacesTier(TierMono, facts)
+}
+
+// testSurfacesTier is a panel drawing at the tier asked for: the frame and the
+// chrome must agree, or a mono frame would be drawn with Unicode borders.
+func testSurfacesTier(tier Tier, facts SessionFacts) *Surfaces {
 	s := testSurfaces(facts)
-	s.SetChrome(NewTokens(TierMono, Dark), GlyphsFor(TierMono), NewMotion(TierMono, false))
+	s.SetChrome(NewTokens(tier, Dark), GlyphsFor(tier), NewMotion(tier, false))
 	return s
 }
 
@@ -231,53 +237,57 @@ func TestEmptyAndUnavailableAreDifferent(t *testing.T) {
 // "empty" shape is what a surface looks like once a source exists and returns
 // nothing; the "unavailable" shape is what every unsupplied surface shows today.
 func TestSurfaceGoldens(t *testing.T) {
-	for _, sf := range surfaceList {
-		if sf.gap == "" {
-			continue
+	// Every tier: a frame that does not vary by tier is recorded at all four, so no
+	// tier is one nobody has looked at (swarm-jrbn's ratchet, swarm-erj.55).
+	for _, tier := range allTiers {
+		for _, sf := range surfaceList {
+			if sf.gap == "" {
+				continue
+			}
+			s := testSurfacesTier(tier, mockFacts())
+			s.Open(sf.id)
+			frame(t, tier, 72, string(sf.id)+"-unavailable", func(Tokens, Glyphs, Motion) []string {
+				return splitView(s.View())
+			})
+
+			s.Supply(sf.id, nil)
+			frame(t, tier, 72, string(sf.id)+"-empty", func(Tokens, Glyphs, Motion) []string {
+				return splitView(s.View())
+			})
 		}
-		s := testSurfacesMono(mockFacts())
-		s.Open(sf.id)
-		frame(t, TierMono, 72, string(sf.id)+"-unavailable", func(Tokens, Glyphs, Motion) []string {
-			return splitView(s.View())
+
+		// Devices: loading (the read is in flight), mock, real and failed. Opening
+		// the panel issues the read, so the first thing a reader sees is the wait,
+		// not an empty panel.
+		s := testSurfacesTier(tier, mockFacts())
+		s.Open(SurfaceDevices)
+		frame(t, tier, 72, "devices-loading", func(Tokens, Glyphs, Motion) []string { return splitView(s.View()) })
+
+		mockRead := testSurfacesTier(tier, mockFacts())
+		mockRead.Open(SurfaceDevices)
+		mockRead.Apply(devicesMsg{status: mockStatus(t)})
+		frame(t, tier, 72, "devices-mock", func(Tokens, Glyphs, Motion) []string {
+			return splitView(mockRead.View())
 		})
 
-		s.Supply(sf.id, nil)
-		frame(t, TierMono, 72, string(sf.id)+"-empty", func(Tokens, Glyphs, Motion) []string {
-			return splitView(s.View())
+		realRead := testSurfacesTier(tier, realFacts())
+		realRead.Open(SurfaceDevices)
+		realRead.Apply(devicesMsg{status: realStatus(t)})
+		frame(t, tier, 72, "devices-real", func(Tokens, Glyphs, Motion) []string {
+			return splitView(realRead.View())
+		})
+
+		failedRead := testSurfacesTier(tier, mockFacts())
+		failedRead.Open(SurfaceDevices)
+		failedRead.Apply(devicesMsg{status: failedStatus(t)})
+		frame(t, tier, 72, "devices-error", func(Tokens, Glyphs, Motion) []string { return splitView(failedRead.View()) })
+
+		settings := testSurfacesTier(tier, mockFacts())
+		settings.Open(SurfaceSettings)
+		frame(t, tier, 72, "settings", func(Tokens, Glyphs, Motion) []string {
+			return splitView(settings.View())
 		})
 	}
-
-	// Devices: loading (the read is in flight), mock, real and failed. Opening the
-	// panel issues the read, so the first thing a reader sees is the wait, not an
-	// empty panel.
-	s := testSurfacesMono(mockFacts())
-	s.Open(SurfaceDevices)
-	frame(t, TierMono, 72, "devices-loading", func(Tokens, Glyphs, Motion) []string { return splitView(s.View()) })
-
-	mockRead := testSurfacesMono(mockFacts())
-	mockRead.Open(SurfaceDevices)
-	mockRead.Apply(devicesMsg{status: mockStatus(t)})
-	frame(t, TierMono, 72, "devices-mock", func(Tokens, Glyphs, Motion) []string {
-		return splitView(mockRead.View())
-	})
-
-	realRead := testSurfacesMono(realFacts())
-	realRead.Open(SurfaceDevices)
-	realRead.Apply(devicesMsg{status: realStatus(t)})
-	frame(t, TierMono, 72, "devices-real", func(Tokens, Glyphs, Motion) []string {
-		return splitView(realRead.View())
-	})
-
-	failedRead := testSurfacesMono(mockFacts())
-	failedRead.Open(SurfaceDevices)
-	failedRead.Apply(devicesMsg{status: failedStatus(t)})
-	frame(t, TierMono, 72, "devices-error", func(Tokens, Glyphs, Motion) []string { return splitView(failedRead.View()) })
-
-	settings := testSurfacesMono(mockFacts())
-	settings.Open(SurfaceSettings)
-	frame(t, TierMono, 72, "settings", func(Tokens, Glyphs, Motion) []string {
-		return splitView(settings.View())
-	})
 }
 
 // The Devices panel is the one that must show live truth: transport, pairing,

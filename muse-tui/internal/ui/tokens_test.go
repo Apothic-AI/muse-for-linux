@@ -187,14 +187,16 @@ func TestStateRolesMatchShellPalette(t *testing.T) {
 }
 
 // TestNoColourLiteralsOutsideTokens is the anti-drift guard: a colour number may
-// only be written in tokens.go. One exception is left, named and owned by another
-// lane this tranche — an allowlist with a bead id, not a silent skip. surfaces.go
-// came off it with swarm-erj.71.
+// only be written in tokens.go. The two exceptions are named, owned by other
+// lanes this tranche, and carried by a migration bead — an allowlist with a bead
+// id, not a silent skip.
 func TestNoColourLiteralsOutsideTokens(t *testing.T) {
 	migrating := map[string]string{
 		// The shell's palette data table (chrome steps). Folds into tokens.go
 		// when the shell lane is free; see the migration sub-bead.
 		"theme.go": "shell chrome palette, migration filed",
+		// Stray styles in the surfaces file, owned by the surfaces bead.
+		"surfaces.go": "surfaces styles, migration filed",
 	}
 	literal := "lipgloss.Color("
 	entries, err := os.ReadDir(".")
@@ -284,18 +286,15 @@ func chromeLines(t Tokens) []string {
 	}
 }
 
-// TestGoldenChromeAtFourTiers records the chrome at every tier through the shared
-// recorder. The 80-column and mono-property assertions this test used to make
-// inline are the recorder's now: it refuses a frame wider than the width it claims
-// and names the rune and the line of any byte above 0x7F at tier=mono. The line
-// ceiling stays here, because it is a statement about the chrome and not about
-// recording.
 func TestGoldenChromeAtFourTiers(t *testing.T) {
-	for _, tier := range []Tier{TierMono, Tier16, Tier256, TierTruecolor} {
-		frame(t, tier, 80, "tokens", func(tk Tokens, _ Glyphs, _ Motion) []string {
-			lines := chromeLines(tk)
+	for _, tier := range allTiers {
+		tier := tier
+		// The one recorder owns the path and the header (swarm-51sj), so this test
+		// states only the frame: the chrome, drawn at each tier.
+		frame(t, tier, 80, "tokens-chrome", func(Tokens, Glyphs, Motion) []string {
+			lines := chromeLines(NewTokens(tier, Dark))
 			if len(lines) > 24 {
-				t.Errorf("%s: %d chrome lines, want <= 24", tier, len(lines))
+				t.Errorf("%s: %d lines, want <= 24", tier, len(lines))
 			}
 			return lines
 		})

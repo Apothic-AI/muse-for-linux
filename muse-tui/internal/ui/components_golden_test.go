@@ -9,9 +9,8 @@ package ui
 // file reads the environment, so "which tier did go test happen to detect" can
 // never decide what a golden contains.
 //
-// Recording is the shared recorder's (golden_support_test.go): UPDATE_GOLDEN=1
-// writes, unset compares, and any other value is an error. There is one switch,
-// and this file does not add a second.
+// Recording is checkGolden's (width_test.go): UPDATE_GOLDEN=1 writes, unset
+// compares. There is one switch, and this file does not add a second.
 
 import (
 	"sort"
@@ -85,18 +84,18 @@ func componentFixtures() []componentFixture {
 	}
 }
 
-// TestComponentGoldens records and compares the named frames through the shared
-// recorder. The width ceiling and the mono escape check this test used to make
-// inline are the recorder's now: it refuses an over-wide frame and names the rune
-// and line of anything above 0x7F at tier=mono.
-//
-// The clock is pinned first, so a frame cannot depend on when the test ran: every
-// fixture is frame 0.
+// TestComponentGoldens records and compares the named frames.
 func TestComponentGoldens(t *testing.T) {
 	for _, f := range componentFixtures() {
-		for _, tier := range []Tier{TierMono, Tier256} {
-			frame(t, tier, 80, f.name, func(tk Tokens, g Glyphs, mo Motion) []string {
-				return f.render(tk, g, mo.Tick(fixedNow()), 80)
+		for _, tier := range allTiers {
+			tier := tier
+			// The one recorder owns the path (testdata/<tier>/<name>.golden), the
+			// header, the width refusal and the mono ASCII rule, so this loop states
+			// only what is specific to a component: its name and its draw.
+			frame(t, tier, 80, f.name, func(tok Tokens, g Glyphs, mo Motion) []string {
+				// Pin the clock: every fixture is frame 0, so a golden cannot depend
+				// on when the test ran.
+				return f.render(tok, g, mo.Tick(fixedNow()), 80)
 			})
 		}
 	}

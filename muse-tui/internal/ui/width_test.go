@@ -31,7 +31,14 @@ func longToken() string {
 // replyModel is a shell holding one long message.
 func replyModel(t *testing.T, body string) Model {
 	t.Helper()
-	m := fixtureTier(t, Tier256, "chat-1", []chats.Entry{
+	return replyModelTier(t, Tier256, body)
+}
+
+// replyModelTier is replyModel at the tier asked for, so a frame's model and the
+// frame's tier are the same thing.
+func replyModelTier(t *testing.T, tier Tier, body string) Model {
+	t.Helper()
+	m := fixtureTier(t, tier, "chat-1", []chats.Entry{
 		{ID: "chat-1", Title: "Width", Created: at(1), Updated: at(2), Main: true},
 	})
 	m.messages = append(m.messages, userStyle.Render("you")+"  "+body)
@@ -173,42 +180,46 @@ func TestAdvertisingWidth(t *testing.T) {
 // single-line reply at two sizes. The golden itself is a test: every line is
 // measured before it is compared, so a golden that clips a sentence fails.
 func TestLongReplyGolden(t *testing.T) {
-	for _, size := range [][2]int{{80, 24}, {120, 40}} {
-		m := sized(t, replyModel(t, longReply()), size[0], size[1])
-		content := plain(m.transcript(m.viewport.Width))
-		lines := strings.Split(content, "\n")
-		for i, ln := range lines {
-			if got := ansi.StringWidth(ln); got > size[0] {
-				t.Fatalf("%dx%d reply: line %d is %d cells wide", size[0], size[1], i, got)
+	for _, tier := range allTiers {
+		for _, size := range [][2]int{{80, 24}, {120, 40}} {
+			m := sized(t, replyModelTier(t, tier, longReply()), size[0], size[1])
+			content := plain(m.transcript(m.viewport.Width))
+			lines := strings.Split(content, "\n")
+			for i, ln := range lines {
+				if got := ansi.StringWidth(ln); got > size[0] {
+					t.Fatalf("%v %dx%d reply: line %d is %d cells wide", tier, size[0], size[1], i, got)
+				}
 			}
+			if !containsWordRun(strings.Fields(content), strings.Fields(longReply())) {
+				t.Fatalf("%v %dx%d reply: the message is not fully present after wrapping", tier, size[0], size[1])
+			}
+			// The frame is the stripped transcript, so the tier is the one the model
+			// was built at; the width it claims is the size under test.
+			draw := func(Tokens, Glyphs, Motion) []string { return splitView(content) }
+			frame(t, tier, size[0], "reply-"+itoa(size[0])+"x"+itoa(size[1]), draw)
 		}
-		if !containsWordRun(strings.Fields(content), strings.Fields(longReply())) {
-			t.Fatalf("%dx%d reply: the message is not fully present after wrapping", size[0], size[1])
-		}
-		// The frame is the stripped transcript, so the tier is the one the model
-		// was built at; the width it claims is the size under test.
-		draw := func(Tokens, Glyphs, Motion) []string { return splitView(content) }
-		frame(t, Tier256, size[0], "reply-"+itoa(size[0])+"x"+itoa(size[1]), draw)
 	}
 }
 
 // TestLongTokenGolden pins the same for one 500-character unbreakable token.
 func TestLongTokenGolden(t *testing.T) {
-	for _, size := range [][2]int{{80, 24}, {120, 40}} {
-		m := sized(t, replyModel(t, longToken()), size[0], size[1])
-		content := plain(m.transcript(m.viewport.Width))
-		for i, ln := range strings.Split(content, "\n") {
-			if got := ansi.StringWidth(ln); got > size[0] {
-				t.Fatalf("%dx%d token: line %d is %d cells wide", size[0], size[1], i, got)
+	for _, tier := range allTiers {
+		for _, size := range [][2]int{{80, 24}, {120, 40}} {
+			m := sized(t, replyModelTier(t, tier, longToken()), size[0], size[1])
+			content := plain(m.transcript(m.viewport.Width))
+			for i, ln := range strings.Split(content, "\n") {
+				if got := ansi.StringWidth(ln); got > size[0] {
+					t.Fatalf("%v %dx%d token: line %d is %d cells wide", tier, size[0], size[1], i, got)
+				}
 			}
+			// No character of the token may be lost: joining the lines gets it back.
+			joined := strings.ReplaceAll(content, "\n", "")
+			if !strings.Contains(joined, longToken()) {
+				t.Fatalf("%v %dx%d token: the URL is not recoverable by joining the lines", tier, size[0], size[1])
+			}
+			draw := func(Tokens, Glyphs, Motion) []string { return splitView(content) }
+			frame(t, tier, size[0], "token-"+itoa(size[0])+"x"+itoa(size[1]), draw)
 		}
-		// No character of the token may be lost: joining the lines gets it back.
-		joined := strings.ReplaceAll(content, "\n", "")
-		if !strings.Contains(joined, longToken()) {
-			t.Fatalf("%dx%d token: the URL is not recoverable by joining the lines", size[0], size[1])
-		}
-		draw := func(Tokens, Glyphs, Motion) []string { return splitView(content) }
-		frame(t, Tier256, size[0], "token-"+itoa(size[0])+"x"+itoa(size[1]), draw)
 	}
 }
 

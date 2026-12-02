@@ -15,12 +15,12 @@ The UX bar is the official Muse app, and the goal is a nearly 1:1 TUI replica of
 ## 2. What exists today
 
 Monorepo: `Apothic-AI/muse-for-linux` (`/home/bitnom/Code/muse-for-linux`
-on vici), git-subrepo monorepo. Main `4064465` (the parent of this doc commit).
+on vici), git-subrepo monorepo. Main `7b48009` (the parent of this doc commit).
 
 | Component | Repo | Pin | Tests |
 | --- | --- | --- | --- |
-| muse-core | `Apothic-AI/muse-core` | `443f405` | 177 passed |
-| muse-tui | `Apothic-AI/muse-tui` | `c149725` | 11 packages, 368 test functions |
+| muse-core | `Apothic-AI/muse-core` | `443f405` | 180 passed |
+| muse-tui | `Apothic-AI/muse-tui` | `e0e63d1` | 11 packages, 430 test functions |
 
 - **Real mode works end to end** — and both live transports are proven,
   not inferred: the direct Link (`.22`/`.24`/`.67`, section 7) and the
@@ -80,6 +80,13 @@ on vici), git-subrepo monorepo. Main `4064465` (the parent of this doc commit).
 - **No raw JSON on screen** (`.54`): one decoder per reply, `unknown` for a field
   the reply did not carry, `ok:false` through the four-field Notice anatomy, and
   `/raw` as the only caller of the envelope. Fixtures are captured CLI output.
+- **Every tier that is claimed is recorded** (`swarm-jrbn`, `.69`): mono, 16, 256 and
+  truecolor all carry frames, the colour tiers must agree modulo colour with a
+  difference naming its own byte, and mono keeps its stronger rule — no frame under
+  `testdata/mono` may contain a byte above `0x7F`. A family that is not yet recorded
+  at all four tiers is not exempt: it appears in a **debt ratchet** that names the
+  owning bead, cannot grow, and fails the day the family becomes fully recorded, so
+  the list can only shrink to empty before v1.
 - **Provisioning has an acceptance wall** (`.49`, test only): five green clauses
   proved with `env -i` and an empty app root (0700 tree, no secret in argv or
   environ read back from the kernel, artifact untouched, HOME-free resolution) and

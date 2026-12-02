@@ -139,7 +139,7 @@ func TestStepFrameHeightDoesNotDependOnTheStep(t *testing.T) {
 // shared recorder, so a change to either package is reviewable as a diff of the
 // whole screen. The tier is the directory and the step is the name.
 func TestWizardFrameGolden(t *testing.T) {
-	for _, tier := range []Tier{TierMono, Tier256} {
+	for _, tier := range allTiers {
 		for i, id := range []wizard.StepID{wizard.Readiness, wizard.Register} {
 			st, ok := wizard.StepFor(id)
 			if !ok {

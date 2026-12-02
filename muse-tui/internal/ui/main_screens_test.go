@@ -3,7 +3,7 @@ package ui
 // The main screens at the three widths the design advertises (swarm-erj.33
 // acceptance: golden fixtures at 200, 120 and 80 columns).
 //
-// Both tiers are recorded. The mono frames are the no-colour fixtures: they are
+// All four tiers are recorded. The mono frames are the no-colour fixtures: they are
 // rendered with no colour, no weight and ASCII glyphs, so a state word that only
 // survived as a colour disappears from the frame and the diff says so.
 
@@ -17,7 +17,7 @@ import (
 var threeWidths = [][2]int{{200, 60}, {120, 40}, {80, 24}}
 
 func TestMainScreensAtTheThreeWidths(t *testing.T) {
-	for _, tier := range []Tier{TierMono, Tier256} {
+	for _, tier := range allTiers {
 		for _, size := range threeWidths {
 			w, h := size[0], size[1]
 			m := sized(t, fixtureTier(t, tier, "chat-main-1", goldenEntries()), w, h)
