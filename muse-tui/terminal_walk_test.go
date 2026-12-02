@@ -23,19 +23,20 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// terminalBound is how long the program may take to reach its first frame. A build
-// has already happened by then, so this covers spawning the core and the first draw.
-const terminalBound = 30 * time.Second
-
 // composerLine is the prompt the program draws when it will take a message. A frame
 // carrying it is a frame with a live input, which is the difference between an
 // interactive program and one that printed a transcript and stopped.
 const composerLine = "Message Muse"
+
+// terminalBound is how long the program may take to reach its first frame. A build
+// has already happened by then, so this covers spawning the core and the first draw.
+const terminalBound = 30 * time.Second
 
 // terminalCols/rows is a full-layout terminal, so the frame shows the rail, the
 // column and the conversation rather than the collapsed form.
@@ -53,11 +54,6 @@ func mockTerminalRun(t *testing.T) (*terminal, string) {
 	stateDir := t.TempDir()
 	argv := []string{program, "--mock", "--tier", "mono", "--state-dir", stateDir, "--core", core}
 	tm := startTerminal(t, argv, terminalEnv(stateDir), terminalCols, terminalRows)
-	// The composer line is the app telling the person it will take a message. Waiting
-	// for it is what makes the run "interactive" rather than "printing".
-	// The composer is the app telling the person it will take a message, so waiting for
-	// it is what makes this run "interactive" rather than "printing" - and it is the
-	// composer, not the start banner's hint.
 	tm.waitFor(composerLine, terminalBound)
 	return tm, stateDir
 }
@@ -78,11 +74,13 @@ func TestTerminalMockReplyAndComposer(t *testing.T) {
 	if !strings.Contains(strings.ToLower(visible), "mock") {
 		t.Errorf("the terminal transcript never says mock; a real-terminal run must not read as a live one:\n%s", tm.tail())
 	}
+
 	// Still interactive, proved the only way a terminal allows: make it speak again.
 	// A terminal writes DIFFS, so an unchanged composer is never re-emitted - a second
 	// turn is what shows the input loop is live after the first reply.
 	tm.send("and again\r")
 	tm.waitForCount("[mock core] heard you", 2, terminalBound)
+
 	tm.send("\x03")
 	if code := tm.waitExit(terminalBound); code != 0 {
 		t.Errorf("quitting the converged program exited %d, want 0; terminal tail:\n%s", code, tm.tail())
@@ -98,8 +96,8 @@ func TestTerminalQuitLeavesAltScreenAndNoChild(t *testing.T) {
 
 	// A turn first, so a core has really run: "no surviving child" is only a claim
 	// worth making about a process that existed. The core is spawned for the turn, not
-	// for the frame - the first version of this clause quit before asking it anything and
-	// proved nothing.
+	// for the frame - the first version of this clause quit before asking it anything
+	// and proved nothing.
 	tm.send("hello Muse\r")
 	tm.waitFor("[mock core] heard you", terminalBound)
 
@@ -148,6 +146,68 @@ func TestTerminalQuitLeavesAltScreenAndNoChild(t *testing.T) {
 		}
 		t.Fatalf("the core (pid %s) survived the app's exit - the orphan swarm-njji exists for; its cmdline: %s", corePid, cmdline)
 	}
+
+	// And the whole tree, not only the pid we happened to know: anything still running
+	// with this run's state root in its command line is an orphan from it.
+	if survivors := survivorsMentioning(t, stateDir); len(survivors) > 0 {
+		t.Fatalf("the app exited and left %d process(es) holding this run's state root:\n%s", len(survivors), strings.Join(survivors, "\n"))
+	}
+}
+
+// TestTerminalResizeReRenders is the width contract's only real-terminal proof: the
+// contract is checked in the model, but only a terminal can say what the program does
+// when the window changes underneath it.
+func TestTerminalResizeReRenders(t *testing.T) {
+	tm, _ := mockTerminalRun(t)
+
+	// A turn first, so there is a full frame with content to re-lay-out.
+	tm.send("hello Muse\r")
+	tm.waitFor("[mock core] heard you", terminalBound)
+
+	const narrow = 60
+	mark := tm.mark()
+	tm.setSize(narrow, 24)
+
+	// Wait for the program to write again: a re-render is bytes after the mark.
+	deadline := time.Now().Add(terminalBound)
+	for time.Now().Before(deadline) && len(tm.since(mark)) < 200 {
+		time.Sleep(25 * time.Millisecond)
+	}
+	after := tm.since(mark)
+	if strings.TrimSpace(after) == "" {
+		t.Fatalf("the program wrote nothing after the resize, so the resize was never handled; terminal tail:\n%s", tm.tail())
+	}
+	if strings.Contains(after, "panic:") || strings.Contains(after, "goroutine ") {
+		t.Fatalf("the program panicked on a mid-run resize; output after the resize:\n%s", after)
+	}
+	// The width contract, measured against the width the terminal now reports. Both
+	// bounds: an upper bound alone is satisfied by a frame that collapsed to nothing,
+	// which is why this also demands the frame USE the new width.
+	w := widestLine(after)
+	t.Logf("after resizing to %d columns the widest line drawn was %d columns", narrow, w)
+	if w > narrow {
+		t.Errorf("after resizing to %d columns the program drew a %d column line:\n%s", narrow, w, after)
+	}
+	if w < narrow-20 {
+		t.Errorf("after resizing to %d columns the widest line drawn was only %d, so the frame did not re-lay-out to the new width", narrow, w)
+	}
+
+	// And back, so the clause also proves the program survives a second resize rather
+	// than only the first.
+	mark = tm.mark()
+	tm.setSize(terminalCols, terminalRows)
+	deadline = time.Now().Add(terminalBound)
+	for time.Now().Before(deadline) && len(tm.since(mark)) < 200 {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if strings.Contains(tm.since(mark), "panic:") {
+		t.Fatalf("the program panicked when resized back; output after the resize:\n%s", tm.since(mark))
+	}
+
+	tm.send("\x03")
+	if code := tm.waitExit(terminalBound); code != 0 {
+		t.Errorf("the program exited %d after resizes, want 0; terminal tail:\n%s", code, tm.tail())
+	}
 }
 
 // waitForCorePid finds the pid file the double writes under the app's state root,
@@ -186,58 +246,29 @@ func treeOf(root string) string {
 	return b.String()
 }
 
-// TestTerminalResizeReRenders is the width contract's only real-terminal proof: the
-// contract is checked in the model, but only a terminal can say what the program does
-// when the window changes underneath it.
-func TestTerminalResizeReRenders(t *testing.T) {
-	tm, _ := mockTerminalRun(t)
-
-	// A turn first, so there is a full frame with content to re-lay-out.
-	tm.send("hello Muse\r")
-	tm.waitFor("[mock core] heard you", terminalBound)
-
-	const narrow = 60
-	mark := tm.mark()
-	tm.setSize(narrow, 24)
-
-	// Wait for the program to write again: a re-render is bytes after the mark.
-	deadline := time.Now().Add(terminalBound)
-	for time.Now().Before(deadline) && len(tm.since(mark)) < 200 {
-		time.Sleep(25 * time.Millisecond)
+// survivorsMentioning scans the process tree for any process whose command line
+// mentions needle. Reading the tree rather than trusting the supervisor is the point:
+// the supervisor reports what it thinks it did, and an orphan is precisely the case
+// where that report and the machine disagree.
+func survivorsMentioning(t *testing.T, needle string) []string {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatalf("reading the process table: %v", err)
 	}
-	after := tm.since(mark)
-	if strings.TrimSpace(after) == "" {
-		t.Fatalf("the program wrote nothing after the resize, so the resize was never handled; terminal tail:\n%s", tm.tail())
+	var found []string
+	for _, e := range entries {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		cmdline := strings.ReplaceAll(string(raw), "\x00", " ")
+		if strings.Contains(cmdline, needle) {
+			found = append(found, e.Name()+": "+strings.TrimSpace(cmdline))
+		}
 	}
-	if strings.Contains(after, "panic:") || strings.Contains(after, "goroutine ") {
-		t.Fatalf("the program panicked on a mid-run resize; output after the resize:\n%s", after)
-	}
-	// The width contract, measured against the width the terminal now reports.
-	// Both bounds: an upper bound alone is satisfied by a frame that collapsed to
-	// nothing, so this also demands the frame USE the new width.
-	w := widestLine(after)
-	t.Logf("after resizing to %d columns the widest line drawn was %d columns", narrow, w)
-	if w > narrow {
-		t.Errorf("after resizing to %d columns the program drew a %d column line:\n%s", narrow, w, after)
-	}
-	if w < narrow-20 {
-		t.Errorf("after resizing to %d columns the widest line drawn was only %d, so the frame did not re-lay-out to the new width", narrow, w)
-	}
-
-	// And back, so the clause also proves the program survives a second resize rather
-	// than only the first.
-	mark = tm.mark()
-	tm.setSize(terminalCols, terminalRows)
-	deadline = time.Now().Add(terminalBound)
-	for time.Now().Before(deadline) && len(tm.since(mark)) < 200 {
-		time.Sleep(25 * time.Millisecond)
-	}
-	if strings.Contains(tm.since(mark), "panic:") {
-		t.Fatalf("the program panicked when resized back; output after the resize:\n%s", tm.since(mark))
-	}
-
-	tm.send("\x03")
-	if code := tm.waitExit(terminalBound); code != 0 {
-		t.Errorf("the program exited %d after resizes, want 0; terminal tail:\n%s", code, tm.tail())
-	}
+	return found
 }
