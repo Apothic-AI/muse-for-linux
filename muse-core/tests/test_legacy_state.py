@@ -41,8 +41,11 @@ FORGET = legacy.FORGET_EXTENSION
 
 def test_no_shipped_module_names_the_retired_state_variable():
     """The workaround is retired in code, not just in the README."""
+    # ``_vendor`` is upstream's code, carried with its provenance; it is not
+    # muse-core naming a variable. This gate is about the modules we write.
     offenders = [path.name for path in PACKAGE.rglob("*.py")
-                 if "MUSEGADGET_STATE_DIR" in path.read_text(encoding="utf-8")]
+                 if "_vendor" not in path.relative_to(PACKAGE).parts
+                 and "MUSEGADGET_STATE_DIR" in path.read_text(encoding="utf-8")]
     assert offenders == [], (
         "MUSEGADGET_STATE_DIR is retired: muse-core reads no pairing state "
         f"(the service socket is the credential), but {offenders} mention it")

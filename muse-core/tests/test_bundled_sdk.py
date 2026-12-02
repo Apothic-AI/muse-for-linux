@@ -21,9 +21,11 @@ real-mode result, and nothing here claims one.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -38,6 +40,32 @@ VENDORED = PACKAGE / "_vendor"
 MUSE_GADGET = VENDORED / "musegadget"
 
 CRYPTO_STACK = ("cryptography", "websockets")
+
+
+@pytest.fixture
+def seam_sandbox():
+    """Put sys.path, the import cache and ACTIVE back after a reload test.
+
+    ``sdk_seam.reload()`` forgets ``musegadget`` in ``sys.modules`` and imports
+    fresh module objects, so assigning a previously saved ``ACTIVE`` back is
+    not a restore: it is a seam whose parts point at dead modules, and
+    :meth:`Part.verify` correctly calls that a false claim. Restore the import
+    cache with the seam, which is why this fixture exists (it is the same
+    discipline as ``test_sdk_seam.sandbox``).
+    """
+    saved_path = list(sys.path)
+    saved_inserted = list(sdk_seam._inserted)
+    saved_active = sdk_seam.ACTIVE
+    saved_modules = {name: module for name, module in sys.modules.items()
+                     if name == "musegadget" or name.startswith("musegadget.")}
+    yield
+    sys.path[:] = saved_path
+    sdk_seam._inserted[:] = saved_inserted
+    for name in [n for n in sys.modules
+                 if n == "musegadget" or n.startswith("musegadget.")]:
+        del sys.modules[name]
+    sys.modules.update(saved_modules)
+    sdk_seam.ACTIVE = saved_active
 
 
 def provenance() -> dict:
@@ -72,9 +100,16 @@ def test_the_bundle_ships_the_upstream_licence_verbatim():
     text = licence.read_text(encoding="utf-8")
     assert "Apache License" in text
     assert "Version 2.0, January 2004" in text
-    # Section 4(b): modified files must be marked. There are none, so the
-    # licence ships unmodified and no marking is owed.
-    assert record["modifications"] == [], record["modifications"]
+    # Section 4(b): modified files must be marked. The licence itself is not
+    # one of them - it ships byte-identical - and every modification names the
+    # upstream bytes it derives from (swarm-erj.76).
+    modified = {entry["path"] for entry in record["modifications"]}
+    assert record["license_file"] not in modified, modified
+    for entry in record["modifications"]:
+        assert entry["upstream_sha256"], entry
+        assert entry["sha256"], entry
+        assert entry["patch_sha256"], entry
+        assert entry["summary"], entry
 
 
 def test_provenance_names_the_upstream_commit_and_nothing_invented():
@@ -95,6 +130,7 @@ def test_every_bundled_file_matches_its_recorded_sha256():
 def test_the_bundle_carries_exactly_the_files_provenance_names():
     record = provenance()
     recorded = {entry["path"] for entry in record["copied"]}
+    recorded |= {entry["path"] for entry in record["modifications"]}
     assert record["license_file"] in recorded
 
     present = {path.relative_to(VENDORED).as_posix()
@@ -141,6 +177,7 @@ def _probe_script() -> str:
         "print('executor=' + seam.executor.branch)",
         "print('description=' + seam.description.branch)",
         "print('fileops_file=' + sys.modules['musegadget.fileops'].__file__)",
+        "print('executor_file=' + sys.modules['musegadget.executor'].__file__)",
         "print('link_client=' + str('musegadget.link_client' in sys.modules))",
         "print('blocked=' + ','.join(sorted(",
         "    name for name in sys.modules",
@@ -169,9 +206,11 @@ def test_importing_muse_core_imports_no_crypto_stack(tmp_path):
                   if "=" in line)
 
     assert report["fileops"] == sdk_seam.REAL
+    assert report["executor"] == sdk_seam.REAL
     assert report["blocked"] == "", report["blocked"]
     assert report["link_client"] == "False", report["link_client"]
     assert str(VENDORED) in report["fileops_file"], report["fileops_file"]
+    assert str(VENDORED) in report["executor_file"], report["executor_file"]
 
 
 def test_the_bundle_serves_file_read_and_write_without_a_checkout(tmp_path):
@@ -196,21 +235,100 @@ def test_the_bundle_serves_file_read_and_write_without_a_checkout(tmp_path):
     assert __import__("base64").b64decode(read_back["data_b64"]).decode() == payload
 
 
-def test_the_device_commands_do_not_need_the_sdk_executor():
-    """The part the bundle cannot carry is a choice, and the seam says so."""
+def test_the_vendored_executor_is_the_recorded_patch_and_nothing_else():
+    """Apache-2.0 4(b) as a diff: upstream + the named patch == the shipped file.
+
+    A prose note cannot fail. This can: reversing the recorded patch must give
+    bytes whose digest is the upstream commit's file, byte for byte, so any
+    unrecorded edit changes the result and fails the test.
+    """
+    record = provenance()
+    modified = {entry["path"]: entry for entry in record["modifications"]}
+    assert set(modified) == {"musegadget/executor.py"}, sorted(modified)
+
+    entry = modified["musegadget/executor.py"]
+    shipped = (VENDORED / entry["path"]).read_bytes()
+    assert hashlib.sha256(shipped).hexdigest() == entry["sha256"]
+
+    patch = sdk_seam.Patch(path=entry["path"],
+                           upstream_sha256=entry["upstream_sha256"],
+                           sha256=entry["sha256"], summary=entry["summary"],
+                           text=entry["patch"])
+    assert patch.patch_sha256 == entry["patch_sha256"], "the recorded diff drifted"
+    restored = sdk_seam.reverse_apply(shipped, patch.text)
+    assert hashlib.sha256(restored).hexdigest() == entry["upstream_sha256"]
+
+    # The documented change is the one import moved into the one function that
+    # uses it - not a general licence to edit the file.
+    assert "-from musegadget.link_client import (" in entry["patch"]
+    assert "+        from musegadget.link_client import (" in entry["patch"]
+    assert entry["summary"]
+
+
+def test_a_silently_patched_bundle_file_cannot_be_real(tmp_path, monkeypatch):
+    """The red proof: an edit the patch does not name makes ``real`` a lie."""
+    copy = tmp_path / "_vendor"
+    shutil.copytree(VENDORED, copy)
+    monkeypatch.setattr(sdk_seam, "bundled_path", lambda: str(copy))
+    target = copy / "musegadget" / "executor.py"
+    module = sys.modules["musegadget.executor"]
+    monkeypatch.setattr(module, "__file__", str(target))
+
+    part = sdk_seam.Part("executor", module, sdk_seam.REAL, "",
+                         sdk_seam.provenance_patches("musegadget/executor.py"))
+    part.verify()  # the untouched copy is exactly what the record says
+
+    original = target.read_bytes()
+    mutated = original.replace(b"log = logging", b"log  = logging", 1)
+    assert mutated != original
+    target.write_bytes(mutated)
+    with pytest.raises(sdk_seam.SeamMismatch) as caught:
+        part.verify()
+    assert "patched" in str(caught.value), caught.value
+
+    # A modified file that carries no named patch cannot be claimed real.
+    with pytest.raises(sdk_seam.SeamMismatch):
+        sdk_seam.Part("executor", module, sdk_seam.REAL, "").verify()
+
+    # Even a forged digest does not help: the recorded patch must still
+    # reproduce the upstream bytes. Re-derive the patch from the forged record
+    # so the digest check passes and only the diff is left to catch it.
+    record = json.loads((copy / "PROVENANCE.json").read_text(encoding="utf-8"))
+    record["modifications"][0]["sha256"] = hashlib.sha256(mutated).hexdigest()
+    (copy / "PROVENANCE.json").write_text(json.dumps(record), encoding="utf-8")
+    forged = sdk_seam.Part("executor", module, sdk_seam.REAL, "",
+                           sdk_seam.provenance_patches("musegadget/executor.py"))
+    with pytest.raises(sdk_seam.SeamMismatch, match="reverse"):
+        forged.verify()
+
+
+def test_the_bundled_executor_serves_device_commands_without_the_link_stack():
+    """The patch is behaviour-preserving on the path this app takes."""
     device = DeviceCommands()
-    detail = device.sdk.executor.detail
+    executor = device.sdk.executor
+    assert executor.branch == sdk_seam.REAL
+    assert pathlib.Path(executor.impl.__file__).resolve().parent == MUSE_GADGET
+    assert [p.path for p in executor.patches] == ["musegadget/executor.py"]
 
-    if device.sdk.executor.branch == sdk_seam.REAL:
-        pytest.skip("a full SDK is installed here; the bundle is not the source")
-    assert detail.startswith("not bundled:"), detail
-    assert "--sdk-src" in detail, detail
-    assert "unavailable" not in detail, detail
-    # And the reason names what a shipped user actually gets instead.
-    assert "muse_core.device" in detail, detail
+    running = device.sdk.new_executor()
+    health = running.run("device.health", {})
+    assert health["ok"] is True, health
+    assert health["payload"]["hostname"], health
+
+    ran = running.run("system.run", {"command": "printf bundled-executor"})
+    assert ran["ok"] is True, ran
+    assert ran["payload"]["stdout"] == "bundled-executor", ran
+
+    # specs() is the registration-envelope check and is the *only* user of the
+    # Link names, so it is the one call that still needs the full SDK. Under
+    # the service transport the musegadget service owns registration, so this
+    # is a boundary, not a regression: assert it is named, not accidental.
+    with pytest.raises(ImportError, match="musegadget.link_client"):
+        running.specs()
 
 
-def test_the_sdk_src_flag_is_authoritative_and_is_taken_back_out(tmp_path):
+def test_the_sdk_src_flag_is_authoritative_and_is_taken_back_out(tmp_path,
+                                                                 seam_sandbox):
     """--sdk-src wins, and switching away from it leaves nothing behind."""
     checkout = tmp_path / "checkout"
     package = checkout / "musegadget"
@@ -223,23 +341,22 @@ def test_the_sdk_src_flag_is_authoritative_and_is_taken_back_out(tmp_path):
         encoding="utf-8")
 
     saved_active = sdk_seam.ACTIVE
-    try:
-        resolved = sdk_seam.load(str(checkout))
-        assert resolved.fileops.branch == sdk_seam.REAL
-        assert resolved.fileops.impl.MAX_CHUNK_BYTES == 7
+    resolved = sdk_seam.load(str(checkout))
+    assert resolved.fileops.branch == sdk_seam.REAL
+    assert resolved.fileops.impl.MAX_CHUNK_BYTES == 7
 
-        back = sdk_seam.reload()
-        assert back.fileops.impl is not resolved.fileops.impl
-        # The flag source is gone from sys.path as well as from the report:
-        # a module that only exists there cannot be imported any more.
-        assert str(checkout) not in sys.path
-        assert back.source == sdk_seam.bundled_path()
-    finally:
-        sdk_seam.reload()
-        sdk_seam.ACTIVE = saved_active
+    back = sdk_seam.reload()
+    assert back.fileops.impl is not resolved.fileops.impl
+    # The flag source is gone from sys.path as well as from the report:
+    # a module that only exists there cannot be imported any more.
+    assert str(checkout) not in sys.path
+    assert back.source == sdk_seam.bundled_path()
+    assert back is not saved_active
+    back.verify()
 
 
-def test_a_full_sdk_on_path_is_not_shadowed_by_the_bundle(tmp_path, monkeypatch):
+def test_a_full_sdk_on_path_is_not_shadowed_by_the_bundle(tmp_path, monkeypatch,
+                                                           seam_sandbox):
     """The bundle is appended, so an installed SDK still wins every part."""
     installed = tmp_path / "installed"
     package = installed / "musegadget"
@@ -257,10 +374,8 @@ def test_a_full_sdk_on_path_is_not_shadowed_by_the_bundle(tmp_path, monkeypatch)
 
     saved_active = sdk_seam.ACTIVE
     monkeypatch.syspath_prepend(str(installed))
-    try:
-        resolved = sdk_seam.reload()
-        for part in resolved.parts():
-            assert part.branch == sdk_seam.REAL, (part.name, part.detail)
-    finally:
-        sdk_seam.reload()
-        sdk_seam.ACTIVE = saved_active
+    resolved = sdk_seam.reload()
+    for part in resolved.parts():
+        assert part.branch == sdk_seam.REAL, (part.name, part.detail)
+    assert resolved is not saved_active
+    resolved.verify()
