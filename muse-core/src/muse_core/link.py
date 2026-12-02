@@ -454,10 +454,12 @@ class MockLinkTransport(LinkTransport):
 # ---------------------------------------------------------------- real ---
 
 def gadget_available() -> bool:
-    """True if the musegadget package can be imported from its clone.
+    """True if the Link client module this transport needs can be imported.
 
     Delegates to :mod:`muse_core.sdk`, the one place that answers SDK
-    availability for the device/identity surface as well.
+    availability for the device/identity surface as well. The artifact ships
+    ``musegadget.fileops`` only (swarm-erj.43), so this is the *direct* transport's
+    question - ``musegadget.link_client`` - and a bundle on its own answers False.
     """
     return sdk_seam.available()
 
@@ -713,9 +715,12 @@ class RealLinkTransport(LinkTransport):
             return
         if not gadget_available():
             raise LinkUnavailable(
-                "musegadget package not found at "
-                f"{sdk_seam.source_path()}; clone "
-                "facebookincubator/muse-gadget-sdk or set MUSE_GADGET_SDK_SRC"
+                "musegadget.link_client not found at "
+                f"{sdk_seam.source_path()}: the direct (real) transport opens "
+                "the Link itself, so it needs the full SDK, which ships with the "
+                "musegadget service rather than inside this app. Use "
+                "--transport service to reach Muse through the running service, "
+                "or pass --sdk-src PATH to an SDK checkout"
             )
         from musegadget import config
 

@@ -79,7 +79,8 @@ sentence):
 
 1. `os.Stat(<root>/core/current)` follows to a directory, not a dangling link.
 2. `<root>/core/current/manifest.json` parses and contains `version`, `artifact_sha256`,
-   `core_protocol` (int), `sdk_commit`.
+   `core_protocol` (int), `source_commit` (the commit the artifact was built from, or
+   null when built outside a git tree; `-dirty` appended when the tree was modified).
 3. Recomputing the tree hash matches `artifact_sha256` — cheap because the artifact is
    versioned and flat, and it is the only defence against a half-written upgrade.
 4. The TUI's `requiredCoreProtocol` equals `manifest.core_protocol` (§5).
@@ -381,7 +382,7 @@ optional, absent outside its owner's context.
 | 3 | `MUSE_MOCK_STATE_DIR` | `mockstore.py:41`, `:56` | INH | mock chat store location | **`--state-dir <path>`** (app-computed: `<state root>`). Remove the `MUSE_` override. | `T-L3` asserts chats land under `<state root>/mock/chats` |
 | 4 | `XDG_STATE_HOME` | `mockstore.py:59`; `session.go:64` | INH | base of the state path | app-computed root passed as `--state-dir`; the TUI resolves XDG itself (`provisioning.md` §1) and never relies on the child re-deriving it | `T-P1`: unset XDG in `env -i`, assert both roots resolve under `~/.local` |
 | 5 | `MUSE_TUI_STATE_DIR` | `session.go:30`, read `:65` | INH | test-only override of the session file dir | **`--state-dir`** on the TUI too (tests pass a temp root); delete the `MUSE_` name | `T-L4`: no `MUSE_*` in the tree's non-test code (grep gate) |
-| 6 | `MUSE_GADGET_SDK_SRC` | `sdk.py:65-67`; used in the error text `link.py:466-469` | INH | path to a `muse-gadget-sdk` clone | **`--sdk-src <path>`** flag, defaulting to the bundled SDK subset inside the artifact (`provisioning.md` §2). The developer override is the flag, not the variable. | `T-L5`: bundled subset resolves; `--sdk-src` resolves; with neither, the seam reports `stand-in` with a reason, never an exception (`sdk.py:180-199`) |
+| 6 | `MUSE_GADGET_SDK_SRC` | `config.py:40`, `:47`, `:153` (the only reader); used in the direct transport's error text `link.py:716-719` | INH | path to a `muse-gadget-sdk` checkout | **`--sdk-src <path>`** flag. Default is the bundled SDK subset inside the artifact (`provisioning.md` §2.2), never a home directory; the developer override is the flag, not the variable. | `T-L5`: bundled subset resolves (`sdk.py:415-448`); `--sdk-src` resolves; with neither, a chosen stand-in says `not bundled: ...` (`sdk.py:204-222`) and `verify()` still passes (`sdk.py:319-340`) |
 | 7 | `MUSEGADGET_STATE_DIR` | `musegadget/config.py:25`, `:56` (read by the SDK, not by us) | INH | redirects the SDK's identity/pairing dir | **removed from the design entirely.** Under the service-socket transport muse-core never reads pairing state (`provisioning.md` §3). This is the Dec 1 probe workaround `planning.md` §3 forbids. | `T-L6`: no `MUSEGADGET_STATE_DIR` anywhere in either half; grep gate |
 | 8 | `MUSEGADGET_SOCKET` | `musegadget/config.py:26`, `:57` | INH | socket the service listens on | **`--endpoint <path>`** flag, default `/run/musegadget/musegadget.sock` (the SDK default, `config.py:28`) | `T-L6`: connect with the endpoint flag and with the default; assert identical behaviour |
 | 9 | `HOME` | `run.sh:11` (`$HOME/.venvs/…`), `sdk.py:66` (`expanduser`), `mockstore.py:59` (`Path.home()`), `session.go:66` (`os.UserHomeDir`) | INH | the venv and the default state bases | the TUI resolves the app root itself and passes it explicitly. When `HOME` is unset, resolve via `os/user` (`getpwuid`), because **`os.UserHomeDir` fails when `HOME` is empty** — `session.go:66-70` is a real `env -i` bug today. | `T-L7`: `env -i` with `HOME` unset still opens a session |

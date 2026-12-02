@@ -1,0 +1,41 @@
+{
+  "upstream": "https://github.com/facebookincubator/muse-gadget-sdk",
+  "upstream_subdirectory": "linux/src/musegadget",
+  "commit": "11995aabfb415dd3818a0ab62234b8e0b6da4c46",
+  "commit_date": "2026-11-30",
+  "license": "Apache-2.0",
+  "license_file": "musegadget/LICENSE",
+  "copied": [
+    {
+      "path": "musegadget/__init__.py",
+      "sha256": "ca05f6c0625ebfb00053734dcaef8cbf00a4c499e962e6e8346c0aa9a2a3d6a9"
+    },
+    {
+      "path": "musegadget/fileops.py",
+      "sha256": "566a802ea6621f2af9f7d41a250d89b3947f534300a7e4f198f9c9b86b3f7dcf"
+    },
+    {
+      "path": "musegadget/LICENSE",
+      "sha256": "0353a8ae950232a70f0379a4b8a10b661b2f3e3a598e9411332fc0d4f98947fa"
+    }
+  ],
+  "modifications": [],
+  "not_copied": {
+    "musegadget/executor.py": {
+      "provided_by": "muse_core.device, in process",
+      "why": "executor.py:41 imports musegadget.link_client at module level, and link_client.py:50-53 imports musegadget.noise, which imports cryptography. Bundling executor would make the SDK's crypto stack this artifact's runtime dependency, which is the one thing the bundle exists to avoid. device commands therefore answer from muse_core.device's own implementation (same four commands, same reply envelope); --sdk-src with a checkout upgrades the part to real."
+    },
+    "musegadget/link_client.py": {
+      "provided_by": "the running musegadget service",
+      "why": "The Link client opens the Noise/WebSocket Link itself (link_client.py:50-53), and under the service transport the already-running musegadget service is the single Link session (docs/design/provisioning.md section 3). muse-core never imports this module and never holds pairing state; a full checkout still supplies DeviceDescription for the direct --transport real path."
+    },
+    "musegadget/commands.py, musegadget/device_guide.py, musegadget/reaper.py": {
+      "provided_by": "nothing - not needed",
+      "why": "Imported at module level by executor.py only (executor.py:39-40), so they are unreachable once executor is not bundled."
+    },
+    "musegadget/muse_api.py, server_hosts.py, tls.py, streaming.py, noise/": {
+      "provided_by": "nothing - not needed",
+      "why": "Imported by link_client.py and the Noise stack (link_client.py:50-53); same reason as link_client."
+    }
+  }
+}

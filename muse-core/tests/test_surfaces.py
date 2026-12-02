@@ -89,8 +89,17 @@ async def test_core_surfaces_is_advertised_and_answers():
 
 # -- the SDK boundary, asserted against the clone ---------------------------
 
-def _covered_sdk_src(src: pathlib.Path) -> pathlib.Path:
-    """The clone's ``src`` dir, or skip with the date the map was checked."""
+def _covered_sdk_src() -> pathlib.Path:
+    """The developer checkout's ``src`` dir, or skip with the date it was checked.
+
+    Deliberately not ``sdk.source_path()``: since swarm-erj.43 that is the
+    bundle this artifact ships, which carries ``musegadget/fileops.py`` only.
+    The boundary below is a claim about *upstream* - the paths and events the
+    real SDK names - so it is asserted where upstream is, the developer clone,
+    and the bundle is not allowed to stand in for it. If the clone is absent
+    the claim is unchecked, and the skip says so instead of going green.
+    """
+    src = pathlib.Path(sdk.developer_checkout())
     directory = src / "musegadget"
     if not (directory / "link_client.py").exists():
         pytest.skip(f"no musegadget clone at {src}: the map records what "
@@ -112,7 +121,7 @@ def _link_paths(src: pathlib.Path) -> set[str]:
 
 def test_the_sdk_still_has_no_read_path_for_the_five_surfaces():
     """If this fails, upstream grew a surface: build the read method."""
-    src = _covered_sdk_src(pathlib.Path(sdk.source_path()))
+    src = _covered_sdk_src()
 
     words = ("feed", "idea", "goal", "librar", "space")
     leaked = sorted(path for path in _link_paths(src)
@@ -126,7 +135,7 @@ def test_the_sdk_still_has_no_read_path_for_the_five_surfaces():
 
 def test_the_surface_events_are_still_the_ones_checked():
     """The event kinds the evidence names are still the SDK's own."""
-    src = _covered_sdk_src(pathlib.Path(sdk.source_path()))
+    src = _covered_sdk_src()
     turn = (src / "musegadget" / "muse_turn.py").read_text(encoding="utf-8")
     named = set(re.findall(r'"((?:delta|agent|task)\.[a-z_.]+)"', turn))
 

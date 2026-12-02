@@ -43,9 +43,11 @@ OPTIONAL_SDK = "musegadget"
 #: official ACP Python SDK installs the ``acp`` package.
 IMPORT_NAMES = {"agent-client-protocol": "acp"}
 
-#: The floor the SDK itself declares for websockets
-#: (``~/Code/muse-gadget-sdk/linux/pyproject.toml``: ``websockets>=15``).
-SDK_WEBSOCKETS_FLOOR = 15
+#: What the gadget SDK itself needs (``~/Code/muse-gadget-sdk/linux/pyproject.toml``:
+#: ``cryptography>=3.3.2``, ``websockets>=15``). Provisioned with the SDK - by its
+#: own installer for the service, or by the developer for a ``--sdk-src`` checkout -
+#: never declared here, where nothing in the shipped core imports it (swarm-erj.43).
+SDK_WHEELS = ("musegadget", "cryptography", "websockets")
 
 
 def requirements() -> list[str]:
@@ -128,25 +130,48 @@ def test_every_third_party_import_is_a_declared_dependency(monkeypatch):
         f"[project].dependencies: {undeclared}; declared: {sorted(declared)}")
 
 
-def test_the_real_transports_websockets_requirement_is_declared():
-    """Real mode needs websockets, and nothing installs it for us.
+def test_the_sdk_and_its_wheels_are_not_this_artifacts_dependencies():
+    """The SDK is provisioned by its own installer (swarm-erj.43).
 
-    The Link client's HTTP streams ride on ``websockets``; muse-core reaches it
-    through the SDK clone, so the declaration has to be made here — with the
-    floor the SDK sets, not one invented for this repo.
+    muse-core used to declare ``websockets>=15`` so that the direct transport
+    could import ``musegadget.link_client`` from a clone on disk. That
+    declaration was the artifact claiming a dependency it does not carry:
+    the SDK is not on PyPI, so no ``pip install`` of this wheel ever supplied
+    ``musegadget``, and the crypto stack arrived for a clone the user had to
+    make by hand.
+
+    Now the shipped subset is ``musegadget/fileops.py`` - copied verbatim and
+    proving it (PROVENANCE.json) - and the rest of the SDK belongs to whoever
+    owns the Link: the running ``musegadget`` service, or a developer checkout
+    passed as ``--sdk-src``, whose own pyproject.toml declares
+    ``cryptography>=3.3.2`` and ``websockets>=15``.
+
+    So this asserts the negative, on purpose: declaring them here again would
+    install a crypto stack this package never imports, and would hide which
+    half of the system actually needs it.
     """
     declared = {requirement_name(r): r for r in requirements()}
-    assert "websockets" in declared, (
-        "websockets is required by real mode (the SDK's Link client) but is "
-        f"declared nowhere; declared: {sorted(declared)}")
+    for distribution in SDK_WHEELS:
+        assert distribution not in declared, (
+            f"{distribution} is the gadget SDK's requirement, not "
+            f"muse-core's: it is provisioned with the SDK (see README, "
+            f"Real mode) - declared: {sorted(declared)}")
 
-    floor = re.search(r"[>=~]=\s*(\d+)", declared["websockets"])
-    assert floor, f"no floor in {declared['websockets']!r}"
-    assert int(floor.group(1)) >= SDK_WEBSOCKETS_FLOOR, (
-        f"{declared['websockets']} is below the SDK's floor "
-        f"(websockets>={SDK_WEBSOCKETS_FLOOR})")
 
-    # Declared *and* present here: an environment that satisfies the
-    # requirement is the one real mode has actually been exercised in.
-    installed = importlib.metadata.version("websockets")
-    assert int(installed.split(".")[0]) >= SDK_WEBSOCKETS_FLOOR, installed
+def test_the_bundled_subset_needs_nothing_but_the_standard_library():
+    """The removal above is only honest while this is true of what ships."
+
+    If ``musegadget/fileops.py`` ever grew a third-party import, leaving it
+    undeclared would be a missing dependency dressed as a design decision.
+    """
+    vendored = pathlib.Path(muse_core.__file__).parent / "_vendor"
+    modules = sorted(vendored.rglob("*.py"))
+    assert modules, f"no bundled SDK subset at {vendored}"
+
+    for path in modules:
+        outside = {name for name in imported_top_levels(path)
+                   if name not in sys.stdlib_module_names}
+        assert outside == set(), (
+            f"{path.relative_to(vendored)} imports {sorted(outside)}; the "
+            "bundled subset must stay stdlib-only or these become "
+            "undeclared dependencies of a shipped install")
