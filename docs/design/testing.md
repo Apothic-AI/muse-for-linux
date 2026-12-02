@@ -204,3 +204,9 @@ clause must assert the constant's value explicitly, so a product edit fails loud
 This is the same shape as reading the builder's PATH to decide what to build for (three environments, one fact)
 and as a grep standing in for "has a caller": a test that takes its expectation from the thing under test is
 measuring the arrival of its own input.
+**Sweep the rule across the file before the bead closes.** A rule discovered by reading one clause is a fact about
+that clause, not about the file. `swarm-z1hj`'s tolerance fix exposed the sibling clause in the same test reading
+`VerifiedFreshFor` for both sides of the seven-day window — measured: widening the product constant to 30 days
+left the test GREEN — so the file's headline promise could move exactly as silently as the one just fixed. The
+clause that stayed honest was the one rewritten an hour earlier, which is the tell: the shape you just learned
+to look for is the shape to look for everywhere it appears.
