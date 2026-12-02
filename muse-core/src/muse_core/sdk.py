@@ -21,13 +21,16 @@ default - a path inside the installed package, not a directory in a home.
 The subset is deliberately partial, and what is missing is stated per part
 rather than left to be discovered:
 
-* ``executor`` is **not** bundled. ``executor.py`` imports
-  ``musegadget.link_client`` at module level (``executor.py:41``), and the Link
-  client's Noise stack needs ``cryptography`` and ``websockets``
-  (``link_client.py:50-53``). Shipping it would make the SDK's crypto stack
-  this artifact's runtime dependencies. The part reports ``stand-in``, device
-  commands answer from this package's own :mod:`muse_core.device`, and a full
-  checkout passed as ``--sdk-src`` upgrades it to ``real``.
+* ``executor`` is bundled with **one named patch** (``swarm-erj.76``): upstream
+  ``executor.py`` imports ``musegadget.link_client`` at module level
+  (``executor.py:41``), and the Link client's Noise stack needs ``cryptography``
+  and ``websockets`` (``link_client.py:50-53``). The patch moves that import
+  into ``Executor.specs`` (its only user) and changes nothing else, so
+  ``Executor.run`` - all that :mod:`muse_core.device` calls - needs no crypto
+  stack. The part reports ``real`` and carries the patch as a
+  :class:`Patch`; ``PROVENANCE.json`` records the upstream digest, the patched
+  digest and the diff, and :meth:`Part.verify` recomputes both. A bundled file
+  that differs from what the patch says cannot be claimed ``real``.
 * ``description`` is not bundled either: it *is* ``link_client``. Under the
   ``service`` transport the running ``musegadget`` service owns the Link
   session, so muse-core never builds one - the part reports ``stand-in`` with
@@ -41,7 +44,9 @@ Each of the three is resolved here, once, and the resolution records the
 branch it took *for that part*:
 
 ``real``
-    the module imported from the chosen source.
+    the module imported from the chosen source. When that source is this
+    artifact's ``_vendor``, any modification is a named :class:`Patch` the
+    provenance records, and verification replays it against the bytes.
 ``stand-in``
     it did not, and :attr:`Part.detail` names the reason (the exact failure
     when an import was tried, or who provides the part instead), so a green
@@ -66,6 +71,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import sys
 from dataclasses import dataclass, field
 from typing import Any
@@ -163,6 +169,14 @@ def bundle_problems() -> list[str]:
     expected: dict[str, str] = {}
     for entry in recorded.get("copied", []):
         expected[entry.get("path", "")] = entry.get("sha256", "")
+    for entry in recorded.get("modifications", []):
+        # A modified file is a shipped file too; its recorded hash is the
+        # patched copy's, and Patch.verify replays the diff against upstream.
+        path = entry.get("path", "")
+        if path in expected:
+            problems.append(f"{root / 'PROVENANCE.json'}: {path!r} is both "
+                            "copied and modified")
+        expected[path] = entry.get("sha256", "")
     if not expected:
         problems.append(f"{root / 'PROVENANCE.json'}: names no copied files")
     license_file = recorded.get("license_file")
@@ -192,16 +206,9 @@ def bundle_problems() -> list[str]:
 #: ``stand-in`` with :data:`BUNDLE_REASONS` rather than discovered as an import
 #: failure, because "we chose not to ship it" and "your machine is missing it"
 #: are different facts and a user acts differently on each.
-BUNDLED_PARTS = ("fileops",)
+BUNDLED_PARTS = ("executor", "fileops")
 
 BUNDLE_REASONS = {
-    "executor": (
-        "not bundled: musegadget/executor.py imports musegadget.link_client at "
-        "module level (executor.py:41), and the Link client needs the "
-        "cryptography and websockets stack, so shipping executor would make the "
-        "SDK's crypto stack this app's dependencies. Device commands answer "
-        "from muse_core.device; --sdk-src with an SDK checkout gives the real "
-        "musegadget.executor"),
     "description": (
         "not bundled: it is musegadget.link_client, whose Noise stack needs "
         "cryptography and websockets. Under --transport service the running "
@@ -289,6 +296,167 @@ def _describe_failure(name: str, exc: BaseException) -> str:
             "ran against the stand-in")
 
 
+@dataclass(frozen=True)
+class Patch:
+    """One named modification of a bundled upstream file.
+
+    ``PROVENANCE.json`` records the upstream digest, the patched digest and the
+    unified diff between them. Keeping the patch an object rather than a caveat
+    is what lets ``real`` stay exactly two values while still saying what
+    shipped: a part that carries a patch can only pass :meth:`Part.verify` if
+    the shipped bytes are that patch applied to the upstream bytes, so an
+    undocumented edit cannot ride along as ``real``.
+    """
+
+    path: str
+    upstream_sha256: str
+    sha256: str
+    summary: str
+    text: str
+
+    @property
+    def patch_sha256(self) -> str:
+        """The digest of the diff itself, so the recorded patch cannot drift."""
+        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+
+    def verify(self, data: bytes) -> None:
+        """Raise :class:`SeamMismatch` unless ``data`` is exactly this patch."""
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != self.sha256:
+            raise SeamMismatch(
+                f"{self.path} is sha256 {actual}, not the patched {self.sha256} "
+                "PROVENANCE.json records: the file was edited after its patch "
+                "was named")
+        try:
+            restored = reverse_apply(data, self.text)
+        except ValueError as exc:
+            raise SeamMismatch(
+                f"{self.path}: the recorded patch does not apply in reverse "
+                f"({exc})") from None
+        restored_sha = hashlib.sha256(restored).hexdigest()
+        if restored_sha != self.upstream_sha256:
+            raise SeamMismatch(
+                f"{self.path}: reversing the recorded patch gives sha256 "
+                f"{restored_sha}, not the upstream {self.upstream_sha256}")
+
+
+_HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _hunks(patch: str) -> list[dict]:
+    """Split a unified diff into hunks with their before/after lines."""
+    hunks: list[dict] = []
+    current: dict | None = None
+    for line in patch.splitlines(keepends=True):
+        header = _HUNK_HEADER.match(line)
+        if header:
+            current = {
+                "old_len": int(header.group(2) or "1"),
+                "new_start": int(header.group(3)),
+                "new_len": int(header.group(4) or "1"),
+                "before": [],
+                "after": [],
+            }
+            hunks.append(current)
+            continue
+        if current is None:
+            continue  # the ---/+++ file headers
+        if line.startswith("+"):
+            current["after"].append(line[1:])
+        elif line.startswith("-"):
+            current["before"].append(line[1:])
+        elif line.startswith(" "):
+            current["before"].append(line[1:])
+            current["after"].append(line[1:])
+        elif line.startswith("\\"):
+            continue  # "\ No newline at end of file"
+        else:
+            raise ValueError(f"unexpected patch line: {line!r}")
+    if not hunks:
+        raise ValueError("the patch has no hunks")
+    for hunk in hunks:
+        if len(hunk["before"]) != hunk["old_len"]:
+            raise ValueError(
+                f"hunk at +{hunk['new_start']} declares {hunk['old_len']} old "
+                f"lines but carries {len(hunk['before'])}")
+        if len(hunk["after"]) != hunk["new_len"]:
+            raise ValueError(
+                f"hunk at +{hunk['new_start']} declares {hunk['new_len']} new "
+                f"lines but carries {len(hunk['after'])}")
+    return hunks
+
+
+def reverse_apply(data: bytes, patch: str) -> bytes:
+    """Undo a unified diff on ``data``, or raise ``ValueError``.
+
+    Strict on purpose: every hunk must match the file exactly where its header
+    says and hunks must be in order, so "this patch is the only difference" is
+    a property of the bytes rather than a claim in a comment.
+    """
+    lines = data.decode("utf-8").splitlines(keepends=True)
+    restored: list[str] = []
+    cursor = 0
+    for hunk in _hunks(patch):
+        start = hunk["new_start"] - 1
+        if start < cursor:
+            raise ValueError("hunks overlap or are out of order")
+        if start + len(hunk["after"]) > len(lines):
+            raise ValueError("a hunk runs past the end of the file")
+        restored.extend(lines[cursor:start])
+        if lines[start:start + len(hunk["after"])] != hunk["after"]:
+            raise ValueError(f"the hunk at line {hunk['new_start']} does not match")
+        restored.extend(hunk["before"])
+        cursor = start + len(hunk["after"])
+    restored.extend(lines[cursor:])
+    return "".join(restored).encode("utf-8")
+
+
+def _provenance_entry(relative_path: str) -> dict | None:
+    """The provenance record for one bundled file, copied or modified."""
+    try:
+        record = provenance()
+    except (OSError, ValueError):
+        return None
+    for key in ("modifications", "copied"):
+        for entry in record.get(key, []):
+            if entry.get("path") == relative_path:
+                return entry
+    return None
+
+
+def provenance_patches(relative_path: str) -> tuple[Patch, ...]:
+    """Every named patch ``PROVENANCE.json`` records for one bundled file."""
+    try:
+        record = provenance()
+    except (OSError, ValueError):
+        return ()
+    patches = []
+    for entry in record.get("modifications", []):
+        if entry.get("path") != relative_path:
+            continue
+        patches.append(Patch(
+            path=entry.get("path", ""),
+            upstream_sha256=entry.get("upstream_sha256", ""),
+            sha256=entry.get("sha256", ""),
+            summary=entry.get("summary", ""),
+            text=entry.get("patch", ""),
+        ))
+    return tuple(patches)
+
+
+def _bundled_location(name: str) -> tuple[pathlib.Path, str] | None:
+    """The file and bundle-relative path a part resolved to, inside ``_vendor``."""
+    module = sys.modules.get(MODULE_NAMES[name])
+    location = getattr(module, "__file__", None)
+    if not location:
+        return None
+    root = pathlib.Path(bundled_path()).resolve()
+    path = pathlib.Path(location).resolve()
+    if root not in path.parents:
+        return None
+    return path, path.relative_to(root).as_posix()
+
+
 @dataclass
 class Part:
     """One resolved SDK module and the branch its resolution took."""
@@ -297,6 +465,7 @@ class Part:
     impl: Any = None
     branch: str = STAND_IN
     detail: str = ""
+    patches: tuple[Patch, ...] = ()
 
     @property
     def present(self) -> bool:
@@ -319,6 +488,30 @@ class Part:
                     f"{MODULE_NAMES[self.name]} but carries {self.impl!r}, "
                     f"which is not the module Python imported as "
                     f"{MODULE_NAMES[self.name]}")
+            bundled = _bundled_location(self.name)
+            if bundled is not None:
+                path, relative = bundled
+                entry = _provenance_entry(relative)
+                if entry is None:
+                    raise SeamMismatch(
+                        f"part {self.name!r} is the bundled {relative}, which "
+                        "PROVENANCE.json does not name")
+                data = path.read_bytes()
+                actual = hashlib.sha256(data).hexdigest()
+                if actual != entry.get("sha256"):
+                    raise SeamMismatch(
+                        f"part {self.name!r} is the bundled {relative}, whose "
+                        f"sha256 {actual} is not the {entry.get('sha256')} "
+                        "PROVENANCE.json records: it was patched silently")
+                expected = provenance_patches(relative)
+                if tuple(p.path for p in self.patches) != tuple(
+                        p.path for p in expected):
+                    raise SeamMismatch(
+                        f"part {self.name!r} carries patches "
+                        f"{[p.path for p in self.patches]}, but "
+                        f"PROVENANCE.json names {[p.path for p in expected]}")
+                for patch in self.patches:
+                    patch.verify(data)
         elif self.branch == STAND_IN:
             if self.impl is not None and self.impl is real:
                 raise SeamMismatch(
@@ -332,8 +525,12 @@ class Part:
                 f"part {self.name!r} has unknown branch {self.branch!r}")
 
     def report(self) -> str:
-        """Which branch this part took, and the reason when it is a stand-in."""
+        """Which branch this part took, the patch it carries, or why a stand-in."""
         if self.branch == REAL:
+            if self.patches:
+                named = "; ".join(f"{p.path}: {p.summary}" for p in self.patches)
+                return (f"{self.name}: real {MODULE_NAMES[self.name]} "
+                        f"(patched — {named})")
             return f"{self.name}: real {MODULE_NAMES[self.name]}"
         return f"{self.name}: stand-in — {self.detail}"
 
@@ -432,7 +629,11 @@ def load(src: str | None = None) -> Sdk:
                 _describe_failure(name, exc) if present
                 else BUNDLE_REASONS[name])
         else:
-            resolved[name] = Part(name, impl, REAL, "")
+            patches: tuple[Patch, ...] = ()
+            bundled = _bundled_location(name)
+            if bundled is not None:
+                patches = provenance_patches(bundled[1])
+            resolved[name] = Part(name, impl, REAL, "", patches)
     return Sdk(executor=resolved["executor"],
                fileops=resolved["fileops"],
                description=resolved["description"],

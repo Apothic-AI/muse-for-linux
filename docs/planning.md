@@ -15,12 +15,12 @@ The UX bar is the official Muse app, and the goal is a nearly 1:1 TUI replica of
 ## 2. What exists today
 
 Monorepo: `Apothic-AI/muse-for-linux` (`/home/bitnom/Code/muse-for-linux`
-on vici), git-subrepo monorepo. Main `8e8629e` (the parent of this doc commit).
+on vici), git-subrepo monorepo. Main `4064465` (the parent of this doc commit).
 
 | Component | Repo | Pin | Tests |
 | --- | --- | --- | --- |
 | muse-core | `Apothic-AI/muse-core` | `443f405` | 177 passed |
-| muse-tui | `Apothic-AI/muse-tui` | `a054ceb` | 10 packages, 319 test functions |
+| muse-tui | `Apothic-AI/muse-tui` | `c149725` | 11 packages, 368 test functions |
 
 - **Real mode works end to end** — and both live transports are proven,
   not inferred: the direct Link (`.22`/`.24`/`.67`, section 7) and the
@@ -56,12 +56,36 @@ on vici), git-subrepo monorepo. Main `8e8629e` (the parent of this doc commit).
 - **One golden recorder** (`.55`): tier required at the call site, the lipgloss
   profile pinned from the tier (under `go test` it resolved to Ascii, so no
   recording had proved colour), `UPDATE_GOLDEN` strict, over-width frames
-  refused before a byte is written. Known gap, `swarm-mueb`: the two frames
-  that declare `tier=mono` still carry bytes above `0x7F`, because panel icons,
-  rules and notice borders bypass the glyph table.
+  refused before a byte is written. `swarm-mueb` closed the gap that exposed:
+  panel icons, rules, notice borders and prose punctuation now fold through one
+  ASCII table at the mono draw site, and the harness fails any `tier=mono` frame
+  containing a byte above `0x7F`. Known gap: `styles.go`'s input box still draws
+  a rounded border at every tier — a `.33` decision, not an oversight.
 - **The lifecycle wall is measured from outside** (`.40`, test only): `env -i`,
   mid-turn `SIGKILL` with its sentence, and the clauses still owed by `.38`,
-  `.39` and `swarm-njji` kept red behind `-tags wall` rather than skipped.
+  `.39` and `swarm-njji` kept red behind `-tags wall` rather than skipped. The
+  restart budget and the give-up banner were the wall's two skips; `swarm-ldb4`
+  promoted them into the default suite by driving `internal/supervisor` with
+  scripted fake cores, so the wall now has no skips at all.
+- **The core dies with its app** (`swarm-njji`) and **one instance per state
+  root** (`.39`): the child is spawned into its own process group and the group is
+  signalled, SIGTERM then SIGKILL after a bounded grace that a test observes
+  rather than assumes; a `tui.lock` refusal names the holder pid, and `core.pid`
+  carries pid + the kernel's start time + artifact so a reused pid is not
+  signalled. One `.39` clause stays open on a flake, not a doubt: see below.
+- **A protocol mismatch is one sentence** (`.38`): negotiation reads the handshake
+  meta, both directions, a missing block is "too old" rather than a default, and a
+  disagreement is refused after initialize and before `session/new` with the two
+  numbers plus the repair state.
+- **No raw JSON on screen** (`.54`): one decoder per reply, `unknown` for a field
+  the reply did not carry, `ok:false` through the four-field Notice anatomy, and
+  `/raw` as the only caller of the envelope. Fixtures are captured CLI output.
+- **Provisioning has an acceptance wall** (`.49`, test only): five green clauses
+  proved with `env -i` and an empty app root (0700 tree, no secret in argv or
+  environ read back from the kernel, artifact untouched, HOME-free resolution) and
+  six clauses red on purpose, each naming `.47`, so the gate stays red until the
+  journal lands. The real variant is one operator-blocked skip that every plain
+  run reports.
 - **Diagnostics survive the process** (`.72`): one append-only log per
   core process, `0700`/`0600`, last five kept, plus a bounded in-memory
   ring whose tail is attached to every failed ACP request — so a bare
