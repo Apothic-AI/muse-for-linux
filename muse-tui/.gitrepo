@@ -6,7 +6,7 @@
 [subrepo]
 	remote = https://github.com/Apothic-AI/muse-tui
 	branch = main
-	commit = e0e63d1bc4cc44421e8d2159f2a50b7fe41143c6
-	parent = 92607d419c0da80006cef990ccfdd9c496c8bd5d
+	commit = c0869289bfb0662071f9c6d6e73a29ff4422a089
+	parent = 7560f00d0556e7a6dc209b25ddc7b6f54ab4ab40
 	method = merge
 	cmdver = 0.4.9
