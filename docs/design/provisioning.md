@@ -445,11 +445,19 @@ cleaned up with consent.
 3. Assert: the core artifact resolved from the *bundled* path (no fetch attempted),
    a session UUID was minted, `stopReason: end_turn`, a mock-labelled reply, and
    `device.health hostname:` printed — with **no user-side install step**.
-4. Assert the resulting tree: `<state root>` exists `0700`, `last-session` written,
-   no file created under `$HOME` outside the XDG defaults, nothing written into
-   `core/<version>/`.
-5. Second run resumes the same session id (`session.go:156-190`), proving the state
-   root survives a restart.
+4. Assert the resulting tree: `<state root>` exists `0700`, nothing created under
+   `$HOME` outside the XDG defaults, nothing written into `core/<version>/`, and
+   `last-session` **unchanged** when a sentinel was already there.
+5. `last-session` is NOT written by a headless run, and that is the product's
+   decision rather than a test convenience: `--headless` is a diagnostic prompt,
+   and writing the resume pointer would hijack the session the TUI opens next
+   (`muse-tui/main.go`). Resume-into-the-same-session is therefore covered as
+   interactive-path behaviour, not here — `TestProvisionHeadlessLeavesLastSessionAlone`
+   asserts the invariant this wall actually owns.
+
+   (Corrected after `swarm-erj.49`: this section previously required a headless
+   run to write `last-session` and a second run to resume it, which contradicted
+   the shipped behaviour. The product was right; the sentence was stale.)
 
 **Real variant — `TestCleanEnvProvisionReal`**: the same, except `P1`–`P7` run for
 real against a paired gadget and the pass condition is one live round trip

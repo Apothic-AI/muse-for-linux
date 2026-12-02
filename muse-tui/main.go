@@ -24,6 +24,7 @@ import (
 
 	"github.com/Apothic-AI/muse-tui/internal/acp"
 	"github.com/Apothic-AI/muse-tui/internal/chats"
+	"github.com/Apothic-AI/muse-tui/internal/coreinstall"
 	"github.com/Apothic-AI/muse-tui/internal/diagnostics"
 	"github.com/Apothic-AI/muse-tui/internal/lifecycle"
 	"github.com/Apothic-AI/muse-tui/internal/provision"
@@ -164,12 +165,16 @@ func main() {
 	// A core left behind by an earlier run is reaped by identity, never by name:
 	// the record has to match the pid's start time and its cmdline before
 	// anything is signalled, because a reused pid belongs to someone else now.
-	if outcome, err := lifecycle.ReapStale(roots.StateFile(corePIDFile)); err != nil {
+	if decision, err := lifecycle.ReapStale(roots.StateFile(corePIDFile)); err != nil {
 		// A record that cannot be read or acted on is a sentence, not a launch
 		// failure: this run is perfectly able to start its own core.
 		fmt.Fprintln(os.Stderr, "muse-tui: stale core record:", err)
-	} else if outcome == lifecycle.ReapSignalled {
+	} else if decision.Outcome == lifecycle.ReapSignalled {
 		fmt.Fprintln(os.Stderr, "muse-tui: stopped a muse-core left behind by an earlier run")
+	} else if decision.Outcome == lifecycle.ReapUnknown {
+		// Not a fault and not a verdict: /proc could not answer this time, so the
+		// record is kept and the next launch looks again.
+		fmt.Fprintln(os.Stderr, "muse-tui: could not verify an earlier core record -", decision.Why)
 	}
 
 	// The core is resolved, validated and told how to run by argument. The
@@ -265,6 +270,14 @@ func main() {
 	if err != nil {
 		fatal(fmt.Errorf("ACP initialize failed: %w", err))
 	}
+	// The handshake is the authoritative claim about what this core speaks. The
+	// --version line already agreed at resolve time, so a disagreement here means
+	// the artifact and the running process are not the same build: refuse before
+	// session/new, because a turn on an unknown protocol fails later, in the
+	// middle of something, as a "method not found".
+	if err := acp.NegotiateProtocol(init, coreProtocol); err != nil {
+		fatal(mismatchMessage(resolved, roots, err))
+	}
 	transport := parseTransport(init)
 	paired, museName := linkStatus(client)
 
@@ -354,7 +367,16 @@ func main() {
 				return nil, "", wrapped
 			}
 			recordCore(roots, c, again.Path, &live)
-			if _, err := c.Initialize(); err != nil {
+			initResult, err := c.Initialize()
+			if err == nil {
+				// A replacement core speaks its own protocol: the budget must not be
+				// spent retrying something that cannot change on the sixth try.
+				if nerr := acp.NegotiateProtocol(initResult, coreProtocol); nerr != nil {
+					_ = c.Close()
+					return nil, "", acp.Permanent(nerr)
+				}
+			}
+			if err != nil {
 				_ = c.Close()
 				// A wedged core is usually transient and is exactly what the budget
 				// is for; an answered-but-wrong handshake will answer the same way
@@ -488,6 +510,25 @@ func linkStatus(client *acp.Client) (paired bool, museName string) {
 	paired, _ = out["paired"].(bool)
 	museName, _ = out["muse_name"].(string)
 	return paired, museName
+}
+
+// mismatchMessage is the one sentence a protocol disagreement produces, plus the
+// honest state of the repair it names. The sentence is fixed by
+// docs/design/lifecycle.md 5.3; what this adds is whether "press r" can actually
+// do anything here, because offering a rollback that has no target would be a
+// second, quieter lie.
+func mismatchMessage(core lifecycle.Core, roots session.Roots, err error) error {
+	if core.Source == lifecycle.SourceOverride {
+		return fmt.Errorf("%w This core came from --core; update that checkout.", err)
+	}
+	layout := coreinstall.NewLayout(roots.Data)
+	if _, perr := layout.PreviousResolution(); perr != nil {
+		if errors.Is(perr, coreinstall.ErrNoPrevious) {
+			return fmt.Errorf("%w There is no previous core to roll back to.", err)
+		}
+		return fmt.Errorf("%w A previous core could not be read: %v", err, perr)
+	}
+	return fmt.Errorf("%w Rollback can restore the previous core.", err)
 }
 
 // recordCore writes the pid record for a freshly spawned core and points the
