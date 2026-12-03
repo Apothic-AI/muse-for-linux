@@ -113,6 +113,30 @@ def build_wheel(package_dir: Path, dist_dir: Path) -> Path:
     return produced[0]
 
 
+def build_wheel_in_a_copy(package_dir: Path, dist_dir: Path) -> Path:
+    """Build the wheel in a private copy, so the checkout is never written to.
+
+    setuptools creates build/ and src/*.egg-info inside the tree it builds, and it
+    does so WITH build isolation as well as without it (measured: both modes leave
+    them behind after a clean checkout). Those two directories are therefore shared
+    mutable state: two builds of one checkout race in them, and the loser dies with
+    "[Errno 17] File exists: build/bdist.../muse_core-0.1.0.dist-info". Copying the
+    tree first gives each build its own directory, which the temporary directory
+    removes again - so a successful build leaves the checkout exactly as it found it.
+    """
+    with tempfile.TemporaryDirectory(prefix="muse-core-build-") as tmp:
+        work = Path(tmp) / "package"
+        shutil.copytree(
+            package_dir,
+            work,
+            symlinks=True,
+            ignore=shutil.ignore_patterns(
+                ".git", "build", "dist", "*.egg-info", "__pycache__", ".venv"
+            ),
+        )
+        return build_wheel(work, dist_dir)
+
+
 def wheel_text(wheel: Path, suffix: str) -> str:
     with zipfile.ZipFile(wheel) as archive:
         matches = [n for n in archive.namelist() if n.endswith(suffix)]
@@ -212,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     version = read_literal(args.package / "src/muse_core/version.py", "__version__")
     protocol = read_literal(args.package / "src/muse_core/version.py", "CORE_PROTOCOL")
 
-    wheel = build_wheel(args.package, args.dist)
+    wheel = build_wheel_in_a_copy(args.package, args.dist)
     manifest = manifest_for(wheel, version, protocol)
     manifest["builder"] = find_builder()[0]
     path = write_manifest(manifest, args.dist)
