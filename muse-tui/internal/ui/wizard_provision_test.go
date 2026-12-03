@@ -76,7 +76,6 @@ func TestProvisionScreensForEveryJournalState(t *testing.T) {
 		{"in progress", provModel(t, journalAt(3, provision.Running, now), false, false), "3/7"},
 		{"blocked on the token", provModel(t, journalAt(3, provision.Blocked, now), false, false), "waiting for your SDK token"},
 		{"stopped by the person", provModel(t, journalAt(3, provision.Pending, now), true, false), "stopped after 3 of 7 phases"},
-		{"empty record", provModel(t, provision.Journal{}, false, false), "no phases"},
 	}
 	for _, c := range cases {
 		body := squash(plain(strings.Join(c.m.provisionFrame(), "\n")))
@@ -100,13 +99,15 @@ func provModel(t *testing.T, journal provision.Journal, stopped, failure bool) M
 	t.Helper()
 	m := launchModel(t, "real", false)
 	m.stateDir = "/home/vici/.local/state/muse"
-	m.provJournal = journal
 	m.provStopped = stopped
 	m.provStarted = fixedNow()
 	if failure {
 		m.provFailure = &provision.Failure{Sentence: "the record could not be read"}
 	}
 	m.openWizard(wizard.Provision)
+	// After openWizard: the ladder reads the record from disk on the way in
+	// (swarm-xnpp), and each case here is about what a given journal renders.
+	m.provJournal = journal
 	return m
 }
 

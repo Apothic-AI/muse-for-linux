@@ -360,7 +360,7 @@ none of them is upgraded by anything that has merged since.
 
 | Not proven | Why, and where the work lives |
 | --- | --- |
-| **A live first run** | Needs a paired gadget. `musegadget pair` and the phone side are Tom's alone, so the wizard's pairing, registration and verification screens have no live result. `TestCleanEnvProvisionReal` is a skip that every plain run reports; swipe it and the real half is unproven rather than green. |
+| **A live first run** — *closed 2026-12-03* | A release tree built from main, run with NO FLAGS under `env -i` with an empty HOME, reached real Muse over the musegadget service socket: session `29b02249`, `stopReason: end_turn`, reply "Hey Tom, hello back. I'm here, what's up?", `device.health hostname: vici`. Re-measured after the build-hermeticity fix (`swarm-0oja`), so the claim covers the current build path. Pairing was Tom's; no lane can pair, and this is evidence about the paired device on `vici`, not a compatibility claim. |
 | **The polkit dialog actually appearing** | There is no desktop polkit agent on the build machine. What is proven is the app's behaviour for every documented outcome (declined, no agent, exit 78) — not the OS dialog. This stays attached to `.48` and must not be described as "privileged install works". |
 | **A live P3 (the SDK service install)** | Same reason: it runs through polkit. The journal's blocked/resume logic is proven; the install itself has never run on a real machine. |
 | **Muse Spaces, Feed, Ideas, Goals, Library** | The Link exposes no read for any of them (`swarm-72k`, sentinel test armed). The app says so in each panel, with the bead that would close it, instead of rendering an empty list. |
@@ -368,6 +368,30 @@ none of them is upgraded by anything that has merged since.
 | **A pointer path** | The shell is keyboard-first and no surface installs a mouse handler — a decision, not an oversight (`swarm-iocg` records it and requires a guard that keeps it true). |
 | **A core that wedges without exiting** | Crash detection is exit-based; a core that stops answering while alive is not detected. The bounded handshake and the health ping narrow it, they do not close it. |
 | **Live-Link behaviour under a real gadget's quirks** | Both live transports were proven against the paired device on `vici` on Dec 1, which is evidence about that device, not a compatibility claim for others. |
+
+### 11a. What the first live runs found (2026-12-03)
+
+The appended table lists gaps. This one lists what the live run *exposed*: the app worked and was still
+wrong in five places, one screen deeper each time — every one invisible to the suite and visible in the
+first seconds of using the thing.
+
+| what a person saw | why | closed by |
+| --- | --- | --- |
+| nothing — the service socket was never tried | every flagless run spawned `--transport real`, the developer fallback; a doc comment claimed that was the default and had been false since `.45` | `swarm-q9h5` |
+| "the transport is not real, so Muse cannot see this machine" | transport compared to the literal string `"real"` | `swarm-jrzb` |
+| header `paired: yes` beside the wizard's `Missing: a pairing` | one field filled only inside `if d.read`; two readers, two answers | `swarm-ch33` |
+| `* registering this machine` forever, on a record saying P3 is blocked | the frame read `m.provJournal`, which only the provision screen filled | `swarm-bl5y` + `swarm-xnpp` |
+| a screen no disk could reach | the empty-journal screen needed a zero record list, which only a fixture produced | `swarm-9e5v` |
+
+Two rules came out of it, both in `docs/design/testing.md`: **a guard inherits the blindness of what it
+measures** — every one of those five had a green test that constructed the value it passed in — and
+**a residue check that does not clear first measures history**.
+
+The build path was the same shape, found by an evidence run for an unrelated flake: `release.Build` was
+not hermetic, setuptools built in the checkout, two concurrent builds raced in `build/`, and a *failed*
+build poisoned the next one. `swarm-0oja` builds in a temporary copy — the checkout is never the build
+tree, so nothing can be left behind to poison it — and `swarm-tp3r`/`swarm-30hs` gave the caller a
+refusal naming its step, interpreter and log, plus a clause that proves it against the real checkout.
 
 The rule behind this table: an absence becomes a **failing sentinel test** or a **named gap**, never a
 deletion and never a guess. The two walls and the debt ratchet exist for the same reason — a gate
