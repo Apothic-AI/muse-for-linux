@@ -243,3 +243,27 @@ Two habits follow, and they are cheap:
   race between them; a writer that runs only inside one branch is a zero value wearing a fact's name. The
   answer is one read of the record per launch, derived from everywhere — the discipline `linkFacts()` and
   `blockedStep()` now share.
+
+## Merge before you measure (2026-12-03)
+
+A defect measured on a stale branch can be a defect that no longer exists. `swarm-anau` filed
+`swarm-4o3a` — `openWizard(Register)` drawing a frame from an unloaded journal, 0/7 against a root
+holding 1/7 — on a tree based on the merge point before `swarm-xnpp` landed. Merging main brought the
+fix; the clause went **green unmodified**; the bead closed as a duplicate, and the clause was promoted
+rather than deleted so it now guards the wiring that fixed it.
+
+The order is **merge, then measure, then file.** Merging before committing is not the same discipline
+as merging before measuring — the second is the one that decides whether the thing you are looking at
+can still happen. The cost of getting it wrong is a duplicate bead plus a retraction, paid by whoever
+reads the board later.
+
+Two sibling lessons from the same bead, both about instruments that lie:
+
+- **A negative control must assert the right fact.** The first control asserted an empty state root
+  yields an empty document; it yields a *fresh* document claiming `S0`. The clause failed for the
+  right reason while naming the wrong fact — which is only survivable because the failure message was
+  read carefully instead of being taken as a pass or a flake.
+- **A mutation that does not compile is not a red proof.** Two mutation attempts were run from inside
+  the package directory, so `go test` reported "setup failed" rather than a failing assertion. That is
+  a build error wearing a red proof's clothes: it proves the code does not compile, not that the
+  property is measured.
