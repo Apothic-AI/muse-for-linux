@@ -216,3 +216,30 @@ deliberately, and the distinction is the deliverable: "a second ahead (clock sle
 "plenty inside the tolerance" — coupling it to `VerifiedFutureTolerance` would be the same mistake in reverse,
 since the example would move with the boundary it exists to stay inside. Example values may read nothing and be
 correct; a boundary must be written down. Sweeping a rule means deciding that for each site, not matching text.
+
+## The field nobody fills (the floor's fifth instance, 2026-12-03)
+
+Five defects in one screen, found in one evening by launching the app rather than by reading a test, were
+all the same shape: **a fact exists, is read somewhere, and the renderer reads a field that only one path
+fills.** `swarm-ch33`: `Paired` was filled only inside `if d.read` on the Devices status, so before that
+read settled the bar had the launch's value and the wizard had the zero value — one field, two answers.
+`swarm-jrzb`: transport was compared to the literal string `"real"`, so the service socket (the flagless
+default since `.45`) could never be live. `swarm-bl5y`: the readiness frame read `m.provJournal`, which
+only the provision screen's own path assigns, so on a machine whose record says `P3 blocked` it waited
+indefinitely anyway. `swarm-xnpp` is the same field again, wired.
+
+**The guards all passed, and they were not wrong — they were answered.** Each test constructed the journal,
+the status or the facts it passed in, so it proved *the frame reads its input correctly* and never asked
+whether the app fills that input. That is the floor rule in its most productive form: *a guard inherits the
+blindness of what it measures.* A guard that builds the world proves the part it built.
+
+Two habits follow, and they are cheap:
+
+- **A guard must take its input from the same place the app takes it.** Write the record to a temp root and
+  construct the model against that root; read the launch's own flag table; let the header and the wizard
+  both answer and assert they *agree*. If a test supplies the fact, it has already excused the code that
+  was supposed to supply it.
+- **Ask of every field a screen reads: which paths assign it?** One writer is a design; two writers are a
+  race between them; a writer that runs only inside one branch is a zero value wearing a fact's name. The
+  answer is one read of the record per launch, derived from everywhere — the discipline `linkFacts()` and
+  `blockedStep()` now share.
