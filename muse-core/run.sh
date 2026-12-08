@@ -3,7 +3,7 @@
 #
 # Prefers the dedicated venv at ~/.venvs/muse-core (created with
 # `python3 -m venv ~/.venvs/muse-core`, then
-# `pip install -e ~/Code/acp-python` for the official ACP Python SDK 0.8.1
+# `pip install -e ~/Code/acp-python` for the official ACP Python SDK
 # plus pydantic/pytest). Falls back to the system python with the cloned
 # ACP SDK on PYTHONPATH.
 set -eu

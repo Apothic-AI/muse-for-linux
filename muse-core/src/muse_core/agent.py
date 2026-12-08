@@ -31,17 +31,17 @@ from acp import (
     LoadSessionResponse,
     NewSessionResponse,
     PromptResponse,
-    text_block,
-    update_agent_message,
-    update_agent_thought,
-    update_user_message,
 )
 from acp.interfaces import Client
 from acp.schema import (
     AgentCapabilities,
+    AgentMessageChunk,
+    AgentThoughtChunk,
     ClientCapabilities,
     Implementation,
     PromptCapabilities,
+    TextContentBlock,
+    UserMessageChunk,
 )
 
 from . import herdr, legacy, surfaces
@@ -428,6 +428,34 @@ class MuseAgent(Agent):
     async def _send_update(self, session_id: str, update) -> None:
         if self._conn is not None:
             await self._conn.session_update(session_id=session_id, update=update)
+
+
+# -- the four chunk constructors the SDK used to ship ---------------------
+# `acp.helpers` held these until it was deleted in 1.0.0 (the one break this
+# migration had to absorb). Each was a one-line wrapper over a schema model,
+# and the models did not move or change shape: `text_block` made a
+# `TextContentBlock(type="text", text=...)`, and each `update_*` helper made a
+# chunk whose `session_update` literal is fixed. Measured against both SDK
+# versions, the wire JSON these produce is byte-identical (1.1.0 adds only an
+# optional `message_id`, which we do not send), so they live here rather than
+# in a vendored copy of a module upstream chose to remove.
+def text_block(text: str) -> TextContentBlock:
+    return TextContentBlock(type="text", text=text)
+
+
+def update_agent_message(content) -> AgentMessageChunk:
+    return AgentMessageChunk(content=content,
+                             session_update="agent_message_chunk")
+
+
+def update_agent_thought(content) -> AgentThoughtChunk:
+    return AgentThoughtChunk(content=content,
+                             session_update="agent_thought_chunk")
+
+
+def update_user_message(content) -> UserMessageChunk:
+    return UserMessageChunk(content=content,
+                            session_update="user_message_chunk")
 
 
 def _iso(ts: Any) -> str | None:
