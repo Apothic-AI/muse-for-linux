@@ -560,6 +560,49 @@ Companions:
 - `TestProvisionNoSecretInArgv` — the token is never present in a child's
   `/proc/<pid>/cmdline` (§7).
 
+### 6.1 The escalation seam: a test cannot reach the real binary (`swarm-l47d.11`)
+
+On 2026-12-08T20:11:25Z a provisioning unit test that had defaulted to the real
+`PkexecPrefix()` spawned `/usr/bin/pkexec`. `polkitd` recorded "successfully
+authenticated … ONE-SHOT authorization for action
+`org.freedesktop.policykit.exec`" for the test process (`…/provision.test`,
+`-test.run=TestInstallerArgvNamesTheAccountPkexecCannotSupply|TestChooseAccountSurvivesEuidZeroWithSudoUserUnset`),
+with nobody at the keyboard and no polkit agent process visible, and `pkexec`
+then executed the fixture installer **as root**. The lane's first instrument was
+its own disclosure — "no installer ran" — and it could not see this: the
+authorization and the root child exist only in the auth log, not in the test's
+own output. The root child died at the `/dev/tty` write it reached before any
+install step (`choose_account` and the SDK-token prompt both run before
+`install_packages`), so nothing was installed: `/var/log/dpkg.log` has no entry
+near 20:11Z, and `/var/lib/musegadget/sdk_token`,
+`/var/lib/musegadget/identity.json`, `/etc/systemd/system/musegadget.service`
+and `/opt/musegadget` all still carry their 1 December dates, with no
+root-owned file under `/tmp` in 20:10–20:16Z. A brief sentence saying "no polkit
+interaction" did not prevent it, because the hazard was a **default**, not a
+mistake.
+
+The seam is two halves in `muse-tui/internal/provision/priv.go`, because either
+one alone leaves the incident reachable. `PkexecPrefix()` is now a constructor
+with a guard: inside a test process (`testing.Testing()`) it returns an error
+naming `/usr/bin/pkexec` and why it refused, and the real value is reachable
+only through the explicit `MUSE_ALLOW_REAL_ESCALATION=1` override, which nothing
+in this repo sets. And `SDKInstaller.RunInstaller`, `RunPairing` and
+`PairWindow.Start` call `guardEscalation` before building an argv, so a test
+that writes the literal `[]string{"pkexec"}` — which this repo's own tests did
+in a dozen places — is refused before a child exists. The launch path resolves
+through `Environment.EscalationPrefix`: a test injects a stand-in, and a test
+that injects nothing gets the refusal instead of a real prefix, so the default
+now fails loudly instead of escalating. The red proof is the constructor
+returning `["pkexec"]` from a test process, asserted without executing anything
+(a red proof that spawned the binary would re-run the incident); the regression
+is `TestTheRealEscalationPrefixIsUnreachableFromATestProcess`, with
+`TestAPrivilegedRunRefusesTheRealPrefixBeforeAnyChildExists`,
+`TestThePairWindowRefusesTheRealPrefixBeforeItsRecordExists` and
+`TestTheLaunchPathCannotFallBackToTheRealEscalation` covering the three spawn
+sites. This seam does not explain how polkit authorized a process with no agent
+visible in session 9; that question stays with the dialog work and is not made
+safer by this guard.
+
 ---
 
 ## 7. The token, specifically
