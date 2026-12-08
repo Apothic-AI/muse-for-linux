@@ -15,21 +15,25 @@ The UX bar is the official Muse app, and the goal is a nearly 1:1 TUI replica of
 ## 2. What exists today
 
 Monorepo: `Apothic-AI/muse-for-linux` (`/home/bitnom/Code/muse-for-linux`
-on vici), git-subrepo monorepo. Main `70b2382` (the parent of this doc commit).
+on vici), git-subrepo monorepo. Main `c4d029a` (2026-12-08); the pins in the table
+are the subrepo commits that main carries. Corrected against the tree on 2026-12-08 —
+the claim-by-claim audit is `docs/audit/2026-12-08-planning-claims.md`.
 
 | Component | Repo | Pin | Tests |
 | --- | --- | --- | --- |
-| muse-core | `Apothic-AI/muse-core` | `1e00ee3` | 180 passed |
-| muse-tui | `Apothic-AI/muse-tui` | `96da4cf` | 12 packages, 636 test functions |
+| muse-core | `Apothic-AI/muse-core` | `32828d6` | 182 passed |
+| muse-tui | `Apothic-AI/muse-tui` | `29b7524` | 12 packages, 657 test functions |
 
 - **Real mode works end to end** — and both live transports are proven,
   not inferred: the direct Link (`.22`/`.24`/`.67`, section 7) and the
   musegadget **service socket**, which is the ordinary path since `.45`
   and which `exists()` now answers over as well (`.46`). A flagless core
   means **live**, never mock; mock is `--mock`/`--transport mock`.
-- **Installable** (`.42`): the wheel builds offline into a throwaway
-  venv and `muse-core --version` prints the version that the
-  artifact's own metadata and `manifest.json` carry.
+- **Installable** (`.42`): the wheel builds into a throwaway venv and
+  `muse-core --version` prints the version that the artifact's own metadata
+  and `manifest.json` carry. The build is not network-free: the test that
+  proves the install says "Needs the network the first time (it resolves the
+  wheel's real dependencies)", so "offline" was never the claim to make.
 - **Versioned install** (`.73`): `core/<version>-<sha8>` with
   `current`/`previous`, one-motion rollback, GC that keeps `current`,
   `previous` and the newest unreferenced version. Written to
@@ -47,20 +51,20 @@ on vici), git-subrepo monorepo. Main `70b2382` (the parent of this doc commit).
 - **The core is supervised** (`.36`): exit detection, in-flight calls failing
   `ErrCoreExited` instead of blocking, a bounded restart with the crash
   sentence inside 2 s, a give-up banner after six crashes with the transcript
-  intact, and no zombies. Known gap, filed as `swarm-njji`: the child is not
-  put in its own process group, so a SIGINT quit leaves the core running.
+  intact, and no zombies. Closed by `swarm-njji`: the core is spawned in its own process group and the
+  group is killed on quit, so a SIGINT quit no longer leaves the core running.
 - **The wizard route is data** (`.56`): one step table derives the count, an
   atomic `0600` `wizard.json`, resume that demotes at the first failed check,
   cancel as a recorded state, and a document with no field a token could be
-  written into. Nothing mounts it yet (`.65` owns the frames).
+  written into. It is mounted from `model.go:766` (`openWizardMsg`); `.65` owns the frames.
 - **One golden recorder** (`.55`): tier required at the call site, the lipgloss
   profile pinned from the tier (under `go test` it resolved to Ascii, so no
   recording had proved colour), `UPDATE_GOLDEN` strict, over-width frames
   refused before a byte is written. `swarm-mueb` closed the gap that exposed:
   panel icons, rules, notice borders and prose punctuation now fold through one
   ASCII table at the mono draw site, and the harness fails any `tier=mono` frame
-  containing a byte above `0x7F`. Known gap: `styles.go`'s input box still draws
-  a rounded border at every tier — a `.33` decision, not an oversight.
+  containing a byte above `0x7F`. Borders come from one helper: `tokens.go:527 borderFor(tier)` returns a mono-safe
+  border at mono and a rounded one at the colour tiers — a `.33` decision, not an oversight.
 - **The lifecycle wall is measured from outside** (`.40`, test only): `env -i`,
   mid-turn `SIGKILL` with its sentence, and the clauses still owed by `.38`,
   `.39` and `swarm-njji` kept red behind `-tags wall` rather than skipped. The
@@ -86,7 +90,7 @@ on vici), git-subrepo monorepo. Main `70b2382` (the parent of this doc commit).
   `testdata/mono` may contain a byte above `0x7F`. A family that is not yet recorded
   at all four tiers is not exempt: it appears in a **debt ratchet** that names the
   owning bead, cannot grow, and fails the day the family becomes fully recorded, so
-  the list can only shrink to empty before v1.
+  the list can only shrink to empty before v1. As of 2026-12-08 the ratchet is EMPTY (0 entries).
 - **Provisioning has an acceptance wall** (`.49`, test only): five green clauses
   proved with `env -i` and an empty app root (0700 tree, no secret in argv or
   environ read back from the kernel, artifact untouched, HOME-free resolution) and
@@ -109,7 +113,7 @@ on vici), git-subrepo monorepo. Main `70b2382` (the parent of this doc commit).
 - **muse-tui**: Go + Bubble Tea ACP client. Sessions, streaming, slash
   commands `/health /status /history /run /read /write /voice /new /help`.
 - **Work package delivered Nov 30–Dec 1**: scaffold verified end to end
-  (mock), SDK audits for both halves, eleven backlog items landed
+  (mock), SDK audits for both halves, sixteen backlog items landed
   (`.6`–`.21`: voice notes, paged/decoded `/read`, transcript honesty,
   scriptable mock transport, real session/cancel, device envelope,
   registration identity + guide, collected stdio e2e, SDK seam,
@@ -202,8 +206,9 @@ Muse reply, and any other slow step. Rules:
 ## 6. Replica target - nearly 1:1 of the official Muse app
 
 The TUI is a nearly 1:1 replica of the official Muse app's UI and UX,
-rebuilt in Bubble Tea for the terminal. This is the design reference; the
-current TUI (section 2) is a single-column chat and is not the target.
+rebuilt in Bubble Tea for the terminal. This is the design reference. The current TUI already carries the icon rail, the
+chats column and the conversation (`internal/ui/shell.go`); what it does not yet
+carry is the agent's face above the conversation.
 Layout, left to right, top to bottom:
 
 - **Icon rail (far left, narrow):** Chats, Search, Feed, Ideas, Goals,
@@ -360,13 +365,13 @@ none of them is upgraded by anything that has merged since.
 
 | Not proven | Why, and where the work lives |
 | --- | --- |
-| **A live first run** — *closed 2026-12-03* | A release tree built from main, run with NO FLAGS under `env -i` with an empty HOME, reached real Muse over the musegadget service socket: session `29b02249`, `stopReason: end_turn`, reply "Hey Tom, hello back. I'm here, what's up?", `device.health hostname: vici`. Re-measured after the build-hermeticity fix (`swarm-0oja`), so the claim covers the current build path. Pairing was Tom's; no lane can pair, and this is evidence about the paired device on `vici`, not a compatibility claim. |
+| **A live first run** — *closed 2026-12-03* | A release tree built from main, run with NO FLAGS under `env -i` with an empty HOME, reached real Muse over the musegadget service socket: session `29b02249`, `stopReason: end_turn`, reply "Hey Tom, hello back. I'm here, what's up?", `device.health hostname: vici`. Re-measured after the build-hermeticity fix (`swarm-0oja`), so the claim covers the current build path. Re-proven again on `c4d029a` (2026-12-08) and retained with its transcript in `docs/audit/2026-12-08-clean-env-acceptance.md` — session `aed6f75a`, reply "Hey Tom. What are we getting into today?". The Dec 3 run has no retained artifact of its own; that is why it was re-proven rather than cited. Pairing was Tom's; no lane can pair, and this is evidence about the paired device on `vici`, not a compatibility claim. |
 | **The polkit dialog actually appearing** | There is no desktop polkit agent on the build machine. What is proven is the app's behaviour for every documented outcome (declined, no agent, exit 78) — not the OS dialog. This stays attached to `.48` and must not be described as "privileged install works". |
 | **A live P3 (the SDK service install)** | Same reason: it runs through polkit. The journal's blocked/resume logic is proven; the install itself has never run on a real machine. |
 | **Muse Spaces, Feed, Ideas, Goals, Library** | The Link exposes no read for any of them (`swarm-72k`, sentinel test armed). The app says so in each panel, with the bead that would close it, instead of rendering an empty list. |
 | **Voice notes, chat history over the socket** | `swarm-931`, an upstream ask on the SDK's socket protocol. Until it lands, direct Link stays an explicit fallback for voice. |
 | **A pointer path** | The shell is keyboard-first and no surface installs a mouse handler — a decision, not an oversight (`swarm-iocg` records it and requires a guard that keeps it true). |
-| **A core that wedges without exiting** | Crash detection is exit-based; a core that stops answering while alive is not detected. The bounded handshake and the health ping narrow it, they do not close it. |
+| **A core that wedges without exiting** | Crash detection is exit-based; a core that stops answering while alive is not detected. There is **no health ping**: `internal/supervisor/supervisor.go:15` states the ping of section 3.2 is not sent because muse-core has no `core/ping` method, and counting a "method not found" answer as a miss would report a healthy core as dead. Only exit detection and the bounded handshake narrow the wedge. Filed as `swarm-l47d.10`: implement `core/ping` or drop the claim. |
 | **Live-Link behaviour under a real gadget's quirks** | Both live transports were proven against the paired device on `vici` on Dec 1, which is evidence about that device, not a compatibility claim for others. |
 
 ### 11a. What the first live runs found (2026-12-03)
