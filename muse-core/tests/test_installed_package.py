@@ -98,9 +98,11 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     # to the artifact hash - the seam doc names that order explicitly.
     source = manifest["source_commit"]
     assert source is None or re.fullmatch(r"[0-9a-f]{40}(-dirty)?", source), source
-    # The dependency that broke the first install attempt: 1.x dropped
-    # acp/helpers.py, so the wheel must refuse to resolve into it.
-    assert any(dep.startswith("agent-client-protocol") and "<1" in dep
+    # The dependency that broke the first install attempt: 1.0.0 dropped
+    # acp/helpers.py, so the wheel must carry an upper bound that cannot
+    # resolve into a later break. The floor moved to 1.1.0 (swarm-l47d.8); the
+    # ceiling only moved, it did not disappear.
+    assert any(dep.startswith("agent-client-protocol") and "<2" in dep
                for dep in manifest["dependencies"]), manifest["dependencies"]
     # 2b. What the wheel carries is the point of this bead: the bundled SDK
     #     subset, with the licence and the record that make shipping it lawful
@@ -285,9 +287,14 @@ def _speak_to_installed_core(core: Path, cwd: Path, env: dict) -> dict:
 def test_the_declared_acp_dependency_has_an_upper_bound():
     """A fast guard for the install failure this bead actually hit.
 
-    ``agent-client-protocol>=0.8.1`` resolved to 1.1.0, which has no
-    ``acp/helpers.py``, so the installed package could not even import.
+    ``agent-client-protocol>=0.8.1`` with no ceiling resolved to 1.1.0, which
+    has no ``acp/helpers.py``, so the installed package could not even import.
+
+    The migration to 1.1.0 (swarm-l47d.8) moved the floor and kept the ceiling:
+    what this test guards is the *shape* — a declared ACP spec that cannot
+    silently roll forward into an unreviewed break — not the literal ``<1``.
     """
     text = (PACKAGE / "pyproject.toml").read_text(encoding="utf-8")
     spec = re.search(r'"(agent-client-protocol[^"]*)"', text).group(1)
-    assert "<1" in spec, f"{spec}: 1.0.0 removed acp/helpers.py"
+    assert "<2" in spec, f"{spec}: the ACP spec must keep an upper bound"
+    assert ">=1.1.0" in spec, f"{spec}: the proven floor is 1.1.0"

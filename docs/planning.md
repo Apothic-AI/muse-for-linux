@@ -310,7 +310,7 @@ live check rather than trusting a green suite).
    importlib.metadata, manifest.json and version.py. Two defects the build
    surfaced, both now held by tests: agent-client-protocol>=0.8.1 resolves
    to 1.1.0, and 1.0.0 deleted acp/helpers.py, so an *installed* core died
-   on import (pinned <1); and the install proof was silently testing the
+   on import (pinned <1, since migrated to 1.1.0 in .8); and the install proof was silently testing the
    source tree until it asserted the package landed in the venv's
    site-packages. What remains is the versioned layout
    core/<version>-<sha8> with current/previous, rollback and GC (.73),

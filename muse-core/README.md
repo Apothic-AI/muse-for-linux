@@ -221,7 +221,7 @@ Configuration is the command line: `--transport`, `--state-dir`, `--sdk-src` and
 work as a deprecated fallback and warn once on stderr.
 
 `run.sh` adds `~/Code/acp-python/src` to `PYTHONPATH` if the `acp` package
-is not already importable (the official ACP Python SDK, 0.8.1, cloned at
+is not already importable (a checkout of the official ACP Python SDK at
 `~/Code/acp-python`). Or install it once: `pip install -e ~/Code/acp-python`.
 
 ### Build the artifact
@@ -237,9 +237,14 @@ The build fails rather than lying: the wheel's own METADATA version must equal
 `artifact_sha256`, `core_protocol`, `requires_python` and the exact
 `Requires-Dist` set — the values an installer checks before installing.
 
-`agent-client-protocol` is pinned `<1` in `pyproject.toml`: 1.0.0 removed
-`acp/helpers.py` (`text_block`, `update_agent_message`, …), so a wheel built
-against an unbounded spec installs and then cannot import.
+`agent-client-protocol` is pinned `>=1.1.0,<2` in `pyproject.toml`. The history
+is kept because it explains the code: up to 0.12.1 the SDK shipped
+`acp/helpers.py` (`text_block`, `update_agent_message`, …) and 1.0.0 deleted
+it, so an unbounded spec installed a wheel that then could not import. The
+migration to 1.1.0 (swarm-l47d.8) absorbed that break by defining those four
+one-line constructors in `src/muse_core/agent.py`; the chunk models they build
+never moved, so the wire JSON is byte-identical to 0.8.1's. The ceiling stays
+so the next break cannot install itself silently.
 
 `tests/test_installed_package.py` proves the artifact is a real package: it
 builds the wheel, installs it into a throwaway venv, and runs `--version` and a
