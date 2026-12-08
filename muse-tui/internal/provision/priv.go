@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 )
@@ -149,8 +150,20 @@ type Privilege struct {
 	Token Secret
 }
 
-// RunInstaller verifies the installer and runs it privileged, with the token in
-// the environment and nothing secret in argv.
+// RunInstaller verifies the installer and runs it privileged, with the account
+// its commands run as named on the command line and nothing secret in argv.
+//
+// The account is the fix for swarm-l47d.5. install.sh's choose_account() takes
+// RUN_AS from SUDO_USER when euid is 0, and pkexec sets PKEXEC_UID instead, so
+// an argv without --run-as dies before the installer does anything. Operator()
+// resolves the same account the installer would have taken from SUDO_USER.
+//
+// --yes is deliberately NOT passed, although the installer supports it. Its
+// prompt_sdk_token() returns early when ASSUME_YES is set, and the token prompt
+// is the only channel through which the token reaches
+// /var/lib/musegadget/sdk_token (install.sh has no MUSEGADGET_SDK_TOKEN of its
+// own, and pkexec strips the environment). Passing --yes would make P3 look
+// finished while silently skipping the token; swarm-l47d.6 owns that channel.
 //
 // The returned error is already classified: ErrChecksum for an unverified
 // script, ErrPrivilege for a declined dialog, ErrTrustStore for exit 78,
@@ -159,8 +172,7 @@ func (i SDKInstaller) RunInstaller(ctx context.Context, privilege Privilege) err
 	if err := i.Verify(); err != nil {
 		return err
 	}
-	argv := append([]string{}, privilege.Prefix...)
-	argv = append(argv, i.Path)
+	argv := installerArgv(privilege.Prefix, i.Path, Operator())
 
 	env := map[string]string{}
 	if !privilege.Token.IsZero() {
@@ -201,9 +213,51 @@ func CommandLine(installerPath string) string {
 			"every user on this machine through /proc.", installerPath)
 }
 
-// PkexecPrefix is the escalation command this app uses when polkit is present.
+// installerArgv is the command line for the installer: the escalation, the
+// pinned script, and the account Muse's commands run as.
 //
-// --disable-internal-agent is not passed: pkexec's internal text agent is what
+// A name is added only when one resolves. Upstream refuses root as the account,
+// so an app that runs as root with no SUDO_USER or PKEXEC_UID still gets the
+// installer's own "choose the account" sentence rather than a flag naming an
+// account the person did not choose. That shape is the app being started the
+// wrong way, not the bug this bead is about: a normal desktop launch resolves
+// the account the process already runs as.
+func installerArgv(prefix []string, path, account string) []string {
+	argv := append([]string{}, prefix...)
+	argv = append(argv, path)
+	if account != "" && account != "root" {
+		argv = append(argv, "--run-as", account)
+	}
+	return argv
+}
+
+// Operator is the account the Muse's commands run with, resolved the way
+// install.sh's choose_account() would resolve it if its inputs were intact.
+//
+// pkexec does not set SUDO_USER - it sets PKEXEC_UID - so an installer started
+// through it has no account of its own to take, and this app is the only party
+// that knows one. The order is deliberate: an explicit sudo launch names the
+// account in SUDO_USER; a pkexec launch names its uid in PKEXEC_UID; an ordinary
+// desktop launch is already running as the right account. An empty answer means
+// the account could not be read, and installerArgv then adds no flag rather
+// than invent one.
+func Operator() string {
+	if name := strings.TrimSpace(os.Getenv("SUDO_USER")); name != "" {
+		return name
+	}
+	if uid := strings.TrimSpace(os.Getenv("PKEXEC_UID")); uid != "" {
+		if account, err := user.LookupId(uid); err == nil && account.Username != "" {
+			return account.Username
+		}
+	}
+	if account, err := user.Current(); err == nil {
+		return account.Username
+	}
+	return ""
+}
+
+// PkexecPrefix is the escalation command this app uses when polkit is present.
+//// --disable-internal-agent is not passed: pkexec's internal text agent is what
 // lets a terminal-only machine still work, and forcing it off would turn
 // "no GUI agent" into "cannot provision".
 func PkexecPrefix() []string { return []string{"pkexec"} }
