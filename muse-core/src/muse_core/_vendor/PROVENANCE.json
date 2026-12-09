@@ -5,6 +5,11 @@
   "commit_date": "2026-11-30",
   "license": "Apache-2.0",
   "license_file": "musegadget/LICENSE",
+  "license_repo_path": "LICENSE",
+  "omissions_measured": {
+    "commit": "bb1d2b43ffc717acc015041f2fa6be018b1379d6",
+    "date": "2026-12-09"
+  },
   "copied": [
     {
       "path": "musegadget/__init__.py",
@@ -58,9 +63,9 @@
       "provided_by": "nothing - not needed",
       "why": "Imported by link_client.py and the Noise stack (link_client.py:50-53); same reason as link_client."
     },
-    "musegadget/data/musegadget.service, musegadget/data/musegadget.openrc, musegadget/data/requirements.lock": {
+    "musegadget/data/musegadget.dinit, musegadget/data/musegadget.openrc, musegadget/data/musegadget.service, musegadget/data/requirements.lock": {
       "provided_by": "the Muse SDK installer, into /opt/musegadget",
-      "why": "These are the service's own installation material (systemd unit, OpenRC script, pinned dependency lock), not modules muse-core imports. The SDK installer installs the service; this artifact bundles only what its process imports."
+      "why": "These are the service's own installation material (dinit service description, OpenRC script, systemd unit, pinned dependency lock), not modules muse-core imports. The SDK installer installs the service; this artifact bundles only what its process imports. Measured against upstream at omissions_measured, not at the pinned commit: data/musegadget.dinit arrived in 9ffecf8 (2026-12-02), after 11995aab."
     }
   }
 }

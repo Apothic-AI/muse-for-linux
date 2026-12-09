@@ -134,6 +134,59 @@ def provenance() -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+#: The grammar of a ``not_copied`` key, which is what makes the record
+#: auditable. A key is a comma-separated list of paths, each relative to the
+#: directory that holds ``musegadget/`` (one level above
+#: ``upstream_subdirectory``), so an auditor can resolve every one against the
+#: upstream tree. A token containing a ``/`` is a path - a trailing ``/`` means
+#: every file beneath it - and a bare token is a sibling of the previous token's
+#: directory. Anything else is prose, and prose cannot be diffed: the gate in
+#: ``tests/test_bundled_sdk.py`` reads the record through this function and
+#: refuses a token it cannot place.
+def not_copied_paths(record: dict | None = None) -> list[str]:
+    """Every upstream path ``not_copied`` declares, in declaration order.
+
+    A directory token is returned exactly as written, trailing ``/`` included:
+    expanding it is the caller's job, against the tree the caller measured,
+    because this function has no upstream to look at and a name it expanded by
+    itself would be a guess presented as a measurement.
+    """
+    declared = (provenance() if record is None else record).get("not_copied") or {}
+    if not isinstance(declared, dict):
+        raise ValueError("not_copied must be a mapping of path list -> why")
+
+    paths: list[str] = []
+    for key in declared:
+        if not isinstance(key, str):
+            raise ValueError(f"not_copied key {key!r} is not text")
+        directory = None
+        for token in key.split(","):
+            token = token.strip()
+            if not token:
+                raise ValueError(f"{key!r}: empty path in the list")
+            if any(ch.isspace() for ch in token):
+                raise ValueError(f"{key!r}: {token!r} is prose, not a path")
+            if "*" in token or "?" in token:
+                raise ValueError(f"{key!r}: {token!r} is a glob, not a path")
+            segments = token.rstrip("/").split("/")
+            if len(segments) > 1:
+                # ``musegadget/noise/`` and ``musegadget/data/x``: rooted at the
+                # base, so they resolve on their own.
+                path = token
+            else:
+                # ``server_hosts.py`` and ``noise/``: a sibling of the previous
+                # token's directory, which is how a grouped entry stays short.
+                if directory is None:
+                    raise ValueError(
+                        f"{key!r}: {token!r} names no directory to be a "
+                        "sibling of, so it cannot be resolved upstream")
+                path = directory + "/" + token
+            directory = path.rstrip("/").rsplit("/", 1)[0]
+            if path not in paths:
+                paths.append(path)
+    return paths
+
+
 def _sha256_of(path: pathlib.Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -192,6 +245,22 @@ def bundle_problems() -> list[str]:
         problems.append(f"bundled file missing: {missing}")
     for extra in sorted(present - set(expected)):
         problems.append(f"bundled file not in PROVENANCE.json: {extra}")
+    # An omission the bundle actually carries is a contradiction, not a
+    # conservative note: it makes every reader of ``not_copied`` wrong at once.
+    try:
+        declared = not_copied_paths(recorded)
+    except ValueError as exc:
+        problems.append(f"{root / 'PROVENANCE.json'}: not_copied: {exc}")
+        declared = []
+    for path in declared:
+        if path.endswith("/"):
+            carried = sorted(name for name in present if name.startswith(path))
+        else:
+            carried = [path] if path in present else []
+        if carried:
+            problems.append(
+                f"{root / 'PROVENANCE.json'}: {path!r} is declared not copied, "
+                f"but the bundle carries {carried}")
     for name, digest in sorted(expected.items()):
         path = root / name
         if not path.is_file():
