@@ -114,6 +114,27 @@ The service socket is the ordinary path (`docs/design/provisioning.md` §3);
 
 ## 🚀 Run
 
+### Installed release binary — `muse` (one command per release)
+
+```sh
+make install     # build a version-stamped release and install the app
+muse             # run it: on PATH in both zsh and bash, no flags, no checkout
+muse --version   # muse-tui <version> protocol <n> commit <sha8>
+```
+
+`make install` builds the tree with `muse-tui/cmd/release` (which also builds and
+*verifies* the bundled core under the interpreter the runtime uses), installs it as
+`~/.local/share/muse/`, and links `~/.local/bin/muse` at its binary. The link is
+deliberate: the app resolves its core from `<exedir>/core`, and `exedir` is the
+symlink's target, so a lone binary in `~/.local/bin` would not find it. `make release`
+builds `dist/release/` without installing; `PREFIX` overrides `~/.local`.
+
+The version stamp is `-ldflags "-X main.Version=… -X main.Commit=…"`, where the
+version is the newest `v*` tag (else `0.1.0`) and the commit is the short HEAD,
+with `-dirty` when tracked files are modified.
+
+### From a checkout
+
 ```sh
 # TUI, live Muse (paired gadget, service running). The core selects service with no flag.
 cd muse-tui && go run .
