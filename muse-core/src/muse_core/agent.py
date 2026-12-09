@@ -32,6 +32,7 @@ from acp import (
     NewSessionResponse,
     PromptResponse,
 )
+from acp.exceptions import RequestError
 from acp.interfaces import Client
 from acp.schema import (
     AgentCapabilities,
@@ -120,7 +121,16 @@ class MuseAgent(Agent):
                            **kwargs: Any) -> LoadSessionResponse:
         await self._ensure_link()
         if not await self._link.exists(session_id):
-            raise ValueError(f"no Muse side chat with id {session_id!r}")
+            # A saved id that Muse no longer has is a REQUEST the client can act
+            # on - mint a fresh chat - not an internal fault. This used to be a
+            # bare ValueError, which the ACP layer logged as an unhandled error
+            # and answered as -32603 internal_error: a resume failure that read
+            # like a crash in the core's log and told the client nothing it could
+            # branch on (swarm-c8b4).
+            raise RequestError(
+                -32002,  # resource not found: the chat this id names
+                f"no Muse side chat with id {session_id}",
+                {"sessionId": session_id})
         session = self._sessions.setdefault(
             session_id, {"cwd": cwd, "messages": []})
         self._cancel.setdefault(session_id, asyncio.Event())
@@ -175,8 +185,10 @@ class MuseAgent(Agent):
                      **kwargs: Any) -> PromptResponse:
         session = self._sessions.get(session_id)
         if session is None:
-            raise ValueError(f"unknown session {session_id!r}; "
-                             "call session/new first")
+            raise RequestError(
+                -32002,
+                f"unknown session {session_id}; call session/new first",
+                {"sessionId": session_id})
         text = _prompt_text(prompt)
         cancel = self._cancel.setdefault(session_id, asyncio.Event())
         cancel.clear()

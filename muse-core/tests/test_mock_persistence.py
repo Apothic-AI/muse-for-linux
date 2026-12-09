@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from acp.exceptions import RequestError
 
 from muse_core.agent import MuseAgent
 from muse_core.device import DeviceCommands
@@ -133,8 +134,9 @@ async def test_asking_about_an_unknown_chat_does_not_mint_it(tmp_path):
     assert await link.exists(unknown) is False
     assert await link.exists(unknown) is False  # idempotent, still not minted
     assert await link.history(unknown) == []
-    with pytest.raises(ValueError, match="no Muse side chat"):
+    with pytest.raises(RequestError) as missing:
         await agent.load_session(cwd="/tmp", session_id=unknown, mcp_servers=[])
+    assert missing.value.code == -32002
     # No chat file was created by any of those reads.
     assert not (state / "chats").exists() or list((state / "chats").iterdir()) == []
 

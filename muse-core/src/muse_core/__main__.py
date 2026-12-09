@@ -8,14 +8,33 @@ Configuration is the command line, not the environment: the app passes
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Sequence
 
 from acp import run_agent
+from acp.exceptions import RequestError
 
 from . import config, sdk
 from .agent import MuseAgent
 from .device import DeviceCommands
 from .link import make_transport
+
+
+class _ExpectedRequestAnswers(logging.Filter):
+    """Keep a typed RequestError out of this core's log.
+
+    A RequestError is an ANSWER, not a fault: acp's connection sends it to the
+    client as the JSON-RPC error before re-raising, and the task supervisor then
+    logs every escaping exception as "Background task failed" with a traceback.
+    For a request that was answered correctly - "no Muse side chat with id ..."
+    is the ordinary answer to resuming a chat Muse no longer has - that turns a
+    normal outcome into what reads like a crash in the log a person attaches to
+    a bug report (swarm-c8b4). Everything else still logs with its traceback.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        return not isinstance(exc, RequestError)
 
 
 def build_agent(cfg: config.Config) -> MuseAgent:
@@ -31,6 +50,8 @@ def build_agent(cfg: config.Config) -> MuseAgent:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    # Installed before the connection exists, so the first request is covered.
+    logging.getLogger().addFilter(_ExpectedRequestAnswers())
     asyncio.run(run_agent(build_agent(config.from_argv(argv))))
 
 
