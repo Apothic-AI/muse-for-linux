@@ -7,6 +7,9 @@ module holds the gates:
 
 * the subset is what PROVENANCE.json says it is, byte for byte - a hand-patched
   vendor file fails here rather than in review;
+* every file upstream ships as installation material is either copied or named as
+  an omission, measured against the SDK clone - so a file upstream adds after the
+  last audit fails a gate instead of waiting to be noticed (swarm-l47d.9);
 * the subset is stdlib-only, so bundling it adds no dependency to a shipped
   install;
 * importing muse_core never imports cryptography, websockets or
@@ -379,3 +382,246 @@ def test_a_full_sdk_on_path_is_not_shadowed_by_the_bundle(tmp_path, monkeypatch,
         assert part.branch == sdk_seam.REAL, (part.name, part.detail)
     assert resolved is not saved_active
     resolved.verify()
+
+
+# -- the install-material accounting, asserted against the SDK clone --------
+#
+# PROVENANCE.json's ``not_copied`` is a claim about upstream: every file the SDK
+# uses to install its service is either carried in the bundle or named there as
+# a deliberate omission. The claim is only worth what measures it, so these
+# gates diff the record against the clone - the remedy for swarm-l47d.9, where
+# upstream added ``data/musegadget.dinit`` and the hand-written list did not
+# grow with it.
+
+#: The record's paths are rooted one level above ``upstream_subdirectory``:
+#: ``musegadget/fileops.py`` is ``linux/src/musegadget/fileops.py`` upstream.
+SDK_BASE = pathlib.PurePosixPath("linux/src")
+
+#: Installation material, as opposed to importable code. The SDK's installer
+#: reads ``$DATA_DIR/musegadget.dinit``, ``musegadget.service``,
+#: ``musegadget.openrc`` and ``requirements.lock`` from exactly this directory
+#: (``linux/install.sh`` at the same commit), and ``data/guide.md`` is the one
+#: file under it this bundle does carry. A file added here is a file this
+#: artifact must account for.
+INSTALL_MATERIAL = "musegadget/data"
+
+#: Measured against upstream's default-branch tip, not the pinned commit: the
+#: question "is every install file accounted for" is asked by an auditor
+#: diffing against upstream, so a file added after the last audit must fail here
+#: rather than wait to be noticed. There is deliberately no knob to aim this at
+#: a convenient commit - a gate you can point anywhere is a gate that never fires.
+UPSTREAM_REF = "origin/main"
+
+
+def _sdk_repo() -> pathlib.Path:
+    """The SDK clone's repository, or skip with the reason nothing was measured.
+
+    Deliberately not ``sdk.source_path()``: that is the bundle this artifact
+    ships. The accounting below is a claim about *upstream*, so it is asserted
+    where upstream is - the developer clone ``test_surfaces.py`` also uses - and
+    the bundle is not allowed to stand in for it. An absent clone means the
+    claim is unchecked, and the skip says so instead of going green.
+    """
+    src = pathlib.Path(sdk_seam.developer_checkout())
+    repo = src.parent.parent
+    if not (repo / ".git").exists():
+        pytest.skip(f"no Muse SDK clone at {repo}: the install-material "
+                    "accounting is a claim about upstream, and the bundle "
+                    "cannot stand in for it")
+    return repo
+
+
+def _git(repo: pathlib.Path, *args: str, binary: bool = False):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                          text=not binary)
+
+
+def _commit_of(repo: pathlib.Path, ref: str) -> str:
+    """The commit ``ref`` names, or a skip naming what could not be measured."""
+    found = _git(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+    if found.returncode != 0:
+        pytest.skip(f"{repo}: {ref!r} does not resolve here, so no upstream "
+                    "tree was measured")
+    return found.stdout.strip()
+
+
+def _files_at(repo: pathlib.Path, commit: str, directory: str) -> set[str]:
+    """Every file under ``directory`` at ``commit``, in record-relative paths."""
+    listed = _git(repo, "ls-tree", "-r", "--name-only", commit, "--",
+                  str(SDK_BASE / directory))
+    assert listed.returncode == 0, listed.stderr
+    files = {pathlib.PurePosixPath(name).relative_to(SDK_BASE).as_posix()
+             for name in listed.stdout.splitlines() if name}
+    # A positive control: an empty reading is "I could not measure", never
+    # "upstream has nothing", and the assertions below would pass vacuously.
+    assert files, (f"{commit[:12]}:{directory} listed no files - the tree was "
+                   "not measured, so nothing here proves anything")
+    return files
+
+
+def _carried(record: dict) -> set[str]:
+    return {entry["path"] for section in ("copied", "modifications")
+            for entry in record.get(section, [])}
+
+
+def _accounted(record: dict, universe: set[str]) -> set[str]:
+    """The install-material files the record accounts for, dirs expanded."""
+    accounted = {path for path in _carried(record)
+                 if path.startswith(INSTALL_MATERIAL + "/")}
+    for path in sdk_seam.not_copied_paths(record):
+        if path.endswith("/"):
+            accounted |= {name for name in universe if name.startswith(path)}
+        elif path.startswith(INSTALL_MATERIAL + "/"):
+            accounted.add(path)
+    return accounted
+
+
+def test_the_declared_omissions_are_paths_an_auditor_can_resolve():
+    """Prose cannot be diffed: every omission resolves to a path."""
+    record = provenance()
+    declared = sdk_seam.not_copied_paths(record)
+    assert declared, ("the omissions must be stated as paths, not implied: "
+                      "not_copied names none")
+    for path in declared:
+        assert not path.startswith("/"), path
+        assert ".." not in pathlib.PurePosixPath(path).parts, path
+    assert any(path.startswith(INSTALL_MATERIAL + "/") for path in declared), (
+        f"nothing under {INSTALL_MATERIAL} is declared: the install material "
+        "must be accounted for by name")
+    # The other direction - a declared omission the bundle actually carries -
+    # is asserted by sdk.bundle_problems(), which the test above runs.
+
+
+def test_the_install_material_is_accounted_for_at_upstream_head():
+    """The diff: upstream's install files against what this record names.
+
+    Red with PROVENANCE.json as swarm-l47d.9 found it, naming
+    ``musegadget/data/musegadget.dinit``: upstream gained a file and the
+    hand-written omissions list did not.
+    """
+    record = provenance()
+    repo = _sdk_repo()
+    commit = _commit_of(repo, UPSTREAM_REF)
+    universe = _files_at(repo, commit, INSTALL_MATERIAL)
+
+    accounted = _accounted(record, universe)
+    unaccounted = sorted(universe - accounted)
+    phantom = sorted(accounted - universe)
+    assert unaccounted == [], (
+        f"upstream {UPSTREAM_REF} ({commit[:12]}) ships install material this "
+        f"bundle neither copies nor names in PROVENANCE.json not_copied: "
+        f"{unaccounted} - add each to not_copied, or carry it")
+    assert phantom == [], (
+        f"PROVENANCE.json names install material upstream {UPSTREAM_REF} "
+        f"({commit[:12]}) does not ship: {phantom} - a phantom address reads "
+        "exactly like a deleted file")
+
+
+def test_every_declared_omission_exists_upstream():
+    """An omission naming a file upstream never had is a phantom, not a choice."""
+    record = provenance()
+    repo = _sdk_repo()
+    commit = _commit_of(repo, UPSTREAM_REF)
+    universe = _files_at(repo, commit, "musegadget")
+
+    missing = []
+    for path in sdk_seam.not_copied_paths(record):
+        if path.endswith("/"):
+            if not any(name.startswith(path) for name in universe):
+                missing.append(path)
+        elif path not in universe:
+            missing.append(path)
+    assert missing == [], (
+        f"PROVENANCE.json declares SDK paths upstream {UPSTREAM_REF} "
+        f"({commit[:12]}) does not have: {missing}")
+
+
+def test_the_recorded_omissions_measurement_accounts_for_its_own_commit():
+    """The record names when it was measured; that commit must still add up.
+
+    The tip above moves; this point does not. Together they say the accounting
+    was true at a named commit and is still true now - and the record cannot
+    quietly name a commit that does not exist.
+    """
+    record = provenance()
+    measured = record.get("omissions_measured") or {}
+    assert re.fullmatch(r"[0-9a-f]{40}", measured.get("commit", "")), measured
+    assert measured.get("date"), measured
+
+    repo = _sdk_repo()
+    present = _git(repo, "cat-file", "-e", measured["commit"] + "^{commit}")
+    if present.returncode != 0:
+        # "Absent from here" and "never existed" are different faults, and a
+        # shallow clone can only produce the first. Say which was measured
+        # rather than calling a truncation a phantom address.
+        if _git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+            pytest.skip(f"{repo} is a shallow clone with no {measured['commit'][:12]}: "
+                        "the commit is absent from this clone, which is not the "
+                        "same as absent from upstream - nothing was measured")
+    assert present.returncode == 0, (
+        f"PROVENANCE.json records omissions measured at {measured['commit']}, "
+        f"which is not in {repo}: a phantom address")
+    head = _commit_of(repo, UPSTREAM_REF)
+    reachable = _git(repo, "merge-base", "--is-ancestor", measured["commit"], head)
+    assert reachable.returncode == 0, (
+        f"the recorded measurement {measured['commit'][:12]} is not an ancestor "
+        f"of {UPSTREAM_REF} ({head[:12]}): it is not a point in upstream's "
+        "history this accounting can describe")
+
+    universe = _files_at(repo, measured["commit"], INSTALL_MATERIAL)
+    unaccounted = sorted(universe - _accounted(record, universe))
+    assert unaccounted == [], (
+        f"at the recorded measurement {measured['commit'][:12]} the record "
+        f"leaves install material unaccounted for: {unaccounted}")
+
+
+def test_a_bundle_that_carries_a_declared_omission_is_a_contradiction(tmp_path,
+                                                                   monkeypatch):
+    """The other direction, so the omission list cannot lie in the safe way.
+
+    Declaring a file "not copied" while shipping it is not conservative: every
+    reader of ``not_copied`` - an auditor, the seam's own prose - is then wrong
+    at once. Without this arm the new check could only ever fire on upstream's
+    side, and a record that over-declared would stay green.
+    """
+    copy = tmp_path / "_vendor"
+    shutil.copytree(VENDORED, copy)
+    record = json.loads((copy / "PROVENANCE.json").read_text(encoding="utf-8"))
+    record["not_copied"]["musegadget/fileops.py"] = {"why": "would be wrong"}
+    record["not_copied"]["musegadget/data/"] = {"why": "would be wrong too"}
+    (copy / "PROVENANCE.json").write_text(json.dumps(record), encoding="utf-8")
+    monkeypatch.setattr(sdk_seam, "bundled_path", lambda: str(copy))
+
+    problems = sdk_seam.bundle_problems()
+    assert any("musegadget/fileops.py" in line for line in problems), problems
+    assert any("musegadget/data/" in line for line in problems), problems
+
+
+def test_the_licence_is_recorded_where_upstream_keeps_it():
+    """The digest was right and the implied address was not (swarm-l47d.9).
+
+    ``license_file`` is the *bundle* path. Where upstream keeps those bytes is
+    the repository root, outside ``upstream_subdirectory`` - so this asserts the
+    address resolves and that the bytes behind it are the recorded ones.
+    """
+    record = provenance()
+    source = record.get("license_repo_path")
+    assert source, ("PROVENANCE.json must name where upstream keeps the licence "
+                    "(repository root, outside upstream_subdirectory)")
+    assert not source.startswith("/"), source
+    assert ".." not in pathlib.PurePosixPath(source).parts, source
+
+    repo = _sdk_repo()
+    commit = _commit_of(repo, UPSTREAM_REF)
+    shown = _git(repo, "cat-file", "blob", f"{commit}:{source}", binary=True)
+    assert shown.returncode == 0, (
+        f"upstream {commit[:12]} has no {source!r}: "
+        f"{shown.stderr.decode(errors='replace').strip()}")
+
+    shipped = {entry["path"]: entry["sha256"] for entry in record["copied"]}
+    digest = hashlib.sha256(shown.stdout).hexdigest()
+    assert digest == shipped[record["license_file"]], (
+        f"{source!r} at {commit[:12]} hashes to {digest}, but the bundle's "
+        f"{record['license_file']} is recorded as "
+        f"{shipped[record['license_file']]}: the licence address and the "
+        "licence bytes disagree")
