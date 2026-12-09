@@ -55,7 +55,9 @@ Page semantics, measured:
 - Any other failure (no SDK, unreadable pairing, VM lookup, timeout, HTTP
   status) degrades to the live buffer **with the reason attached**. The TUI
   renders "earlier messages could not be read — <reason>", never "nothing was
-  said in it yet".
+  said in it yet". An unreadable pairing's reason names the repair that is
+  available (approve the launch's one-time permission change and relaunch),
+  because this reader cannot perform it (`swarm-okq9`).
 - "Nothing was said in it yet" is reserved for an authoritative read that
   returned zero events (the mock store, or a 200 with no messages). A measured
   but unreplayed history (`Messages > 0`, `History == 0`) says the messages did
@@ -72,25 +74,42 @@ Page semantics, measured:
    an upstream change. It is now narrowed: the socket needs a *history op*, not
    a whole new read stack. Until it lands, the direct-Link read is the only
    deterministic source.
-3. **Read the pairing as the normal user.** On this machine
-   `/var/lib/musegadget/pairing.json` is `0600 root:root`, so a user-run core
-   cannot open a direct Link. Copying the token (or `MUSEGADGET_STATE_DIR`) is
-   the workaround `planning.md` §3 forbids: it dies on the next rotation and it
-   is a credential copy. The core therefore detects the capability and degrades
-   with the exact reason; it does not elevate, copy or guess.
+3. **Read the pairing as the normal user (copying it).** Copying the token, or
+   pointing the core at a private `MUSEGADGET_STATE_DIR`, is the workaround
+   `planning.md` §3 forbids: it dies on the next rotation and it is a credential
+   copy. What the product does instead is make the service's own file readable by
+   the account that runs the app, through the elevation path, on the file the
+   service keeps (`provisioning.md` §4.4). The core still elevates nothing,
+   copies nothing and guesses nothing — it opens the file, or it says why not.
 4. **Use the gadget mount and accept the main chat.** It would show the wrong
    conversation on resume. Never.
 
 ## Product consequence (stated, not hidden)
 
 The deterministic read works wherever the core can import the full SDK and read
-the pairing. On `vici` today the system service owns a root-only pairing, so a
-**user-run** app degrades to the live buffer and says so. The live verification
-for this bead ran the app as root against a **copy** of the user's state to
-prove the read end-to-end; that is verification evidence, not the shipped
-user-path claim. Closing the user-path gap needs one of: the `swarm-931` socket
-op (upstream), or an operator-owned user pairing readable by the app. No lane
-may pair a gadget.
+the pairing. On `vici` the system service owns the pairing, and until
+2026-12-09 it was `0600 root:root` inside a `0700 root:root` directory, so a
+**user-run** app degraded to the live buffer. Tom's decision on `swarm-okq9`
+changed that as product behaviour: provisioning's `P5b` makes the pairing
+readable by the account that runs the app, and the launch re-checks and repairs
+it when an SDK reinstall resets it (`provisioning.md` §4.4).
+
+**The posture is the SSH-key posture.** `/var/lib/musegadget/pairing.json` is
+`0600`, owned by the user who runs the app, and readable by nobody else; the
+directory keeps its `root` owner and gains only the other-execute bit (`0701`),
+so the file can be resolved by name and not listed. The device token is never
+copied, never made group- or world-readable, and never printed.
+
+If the repair is declined or fails, the read degrades exactly as before — the
+live buffer plus the reason — and the reason names the repair that is still
+available. That is a visible degradation, not a silent one.
+
+The earlier verification for this bead ran the app as root against a **copy** of
+the user's state to prove the read end-to-end; that is evidence that the read
+works, not evidence about the user path. The user path is proven by the launch
+check's own post-check (it opens the file after the repair) and by the live
+resume on `vici` after the leader applied it. `swarm-931` (the service-socket
+history op) remains the long-term shape, and no lane may pair a gadget.
 
 ## Waiting state and replay in the TUI
 
