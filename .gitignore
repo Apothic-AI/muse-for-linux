@@ -1,2 +1,4 @@
 .DS_Store
 .env
+# `make release` output: a build tree, never committed
+dist/

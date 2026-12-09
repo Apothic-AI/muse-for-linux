@@ -6,12 +6,16 @@ Everything here was verified on `main` at `9800eda` (2026-12-09). The verdict ta
 ## One command
 
 ```sh
-cd /home/bitnom/Code/muse-for-linux/muse-tui && go run .
+muse
 ```
+
+That is the installed release binary (`~/.local/bin/muse`, installed by `make install` at
+the repository root). It is on `PATH` in both zsh and bash, so there is no checkout to
+`cd` into and no `go run`. `muse --version` prints the version and commit it was built from.
 
 That is the live path. No flags, no environment variables: a flagless run uses the
 `musegadget` service socket, which is the ordinary path. Mock (for a machine with no gadget)
-is the explicit `--mock`.
+is the explicit `muse --mock`.
 
 **Before you start:** the `musegadget` service must be running (it is, and it is paired on
 `vici`). If it is not, the app says so and offers the link step rather than failing silently.
