@@ -12,11 +12,18 @@ muse-core uses three things from the ``musegadget`` package:
 ===============  ============================================================
 
 A shipped app needs no SDK clone and no environment variable. This artifact
-**contains** the subset it must have to serve ``file.read`` and ``file.write``:
-``musegadget/__init__.py``, ``musegadget/fileops.py``, the upstream ``LICENSE``
+**contains** the subset it must have: ``musegadget/__init__.py``,
+``musegadget/fileops.py``, the Link client (``link_client.py``) with the Noise
+stack it imports - ``tls.py``, ``muse_api.py``, ``server_hosts.py``,
+``streaming.py``, ``identity.py`` and ``noise/`` - the upstream ``LICENSE``
 verbatim and a ``PROVENANCE.json`` naming the commit, every file copied and
 its sha256. They live in :func:`bundled_path`, which is on ``sys.path`` by
 default - a path inside the installed package, not a directory in a home.
+
+``cryptography`` and ``websockets`` are declared runtime dependencies of this
+package (swarm-q9vd): the bundled Link client imports them, so the wheel carries
+them and an installed core can open the deterministic history read with no SDK
+checkout, no venv and no network on first use.
 
 The subset is deliberately partial, and what is missing is stated per part
 rather than left to be discovered:
@@ -31,10 +38,12 @@ rather than left to be discovered:
   :class:`Patch`; ``PROVENANCE.json`` records the upstream digest, the patched
   digest and the diff, and :meth:`Part.verify` recomputes both. A bundled file
   that differs from what the patch says cannot be claimed ``real``.
-* ``description`` is not bundled either: it *is* ``link_client``. Under the
-  ``service`` transport the running ``musegadget`` service owns the Link
-  session, so muse-core never builds one - the part reports ``stand-in`` with
-  that reason (:mod:`muse_core.identity` registers the same payload itself).
+* ``description`` is bundled too (swarm-q9vd): it *is* ``link_client``, and
+  before this change the release artifact could not import it at all, so every
+  resume degraded to the live buffer (``UNAVAILABLE: ... needs the full
+  musegadget SDK``). The ordinary chat path still uses the service transport,
+  but :mod:`muse_core.history` opens its own unregistered direct-Link session
+  for the deterministic read, which is the whole reason the client ships.
 
 A full checkout stays a **developer override**: ``--sdk-src PATH``, or the
 deprecated ``MUSE_GADGET_SDK_SRC`` (:func:`muse_core.config.deprecated`), wins
@@ -275,15 +284,14 @@ def bundle_problems() -> list[str]:
 #: ``stand-in`` with :data:`BUNDLE_REASONS` rather than discovered as an import
 #: failure, because "we chose not to ship it" and "your machine is missing it"
 #: are different facts and a user acts differently on each.
-BUNDLED_PARTS = ("executor", "fileops")
+BUNDLED_PARTS = ("executor", "fileops", "description")
 
-BUNDLE_REASONS = {
-    "description": (
-        "not bundled: it is musegadget.link_client, whose Noise stack needs "
-        "cryptography and websockets. Under --transport service the running "
-        "musegadget service owns the Link session, so muse-core never builds "
-        "one; --sdk-src with an SDK checkout gives the real DeviceDescription"),
-}
+#: Every part is bundled now, so there is no "this artifact chose not to ship
+#: it" reason left to report. Kept as a named value because :func:`load` reads
+#: it for a part that is neither bundled nor importable; an empty mapping is the
+#: honest statement of that, and the fallback below still names the part rather
+#: than passing a silent stand-in.
+BUNDLE_REASONS: dict[str, str] = {}
 
 #: Source paths this process put on ``sys.path`` itself. An explicit --sdk-src
 #: must be able to take them back out, or a stale checkout would satisfy the
@@ -302,10 +310,10 @@ def _add_source_to_path(explicit: str | os.PathLike[str] | None = None) -> str:
     """Put the one SDK source on ``sys.path``: the flag, else the bundle.
 
     An explicit ``--sdk-src`` is authoritative and goes *first*. The bundle goes
-    *last*, because it carries ``fileops`` only and a full ``musegadget`` package
-    already installed in the environment (or earlier on ``PYTHONPATH``) must win
-    the import - otherwise the direct ``real`` transport would lose
-    ``link_client`` on exactly the machines that have the SDK.
+    *last*, so a full ``musegadget`` package already installed in the environment
+    (or earlier on ``PYTHONPATH``) outranks this artifact's subset: a developer's
+    checkout must win, and the subset is the fallback that makes a shipped app
+    work with no checkout at all.
 
     One source at a time. Every path this function added before is taken back out
     first, and the SDK modules are forgotten with it: leaving the previous tree on
@@ -334,12 +342,17 @@ def _add_source_to_path(explicit: str | os.PathLike[str] | None = None) -> str:
 
 
 def available() -> bool:
-    """True when the *full* SDK is importable: the direct ``real`` transport's need.
+    """True when the Link client imports: the direct ``real`` transport's need.
 
-    This is the live-Link question ("is ``musegadget.link_client`` installed?"),
-    not the bundled-subset question. The subset carries ``fileops`` only, so a
-    bundle on its own answers False here - correctly, because the direct
-    transport opens the Link itself and the bundle does not contain it.
+    This is the live-Link question ("is ``musegadget.link_client`` installed?").
+    Since swarm-q9vd the artifact's own ``_vendor`` carries the Link client, so
+    an installed copy answers True - which is what lets the deterministic
+    history read work with no SDK checkout.
+
+    True here does not yet mean a *connect* would work: ``link_client`` imports
+    ``websockets`` lazily, inside the connect path, so a tree that shipped
+    without it would still answer True. :func:`muse_core.history.capability` is
+    the check that also proves the connect stack, and the release gate runs it.
     """
     _add_source_to_path()
     try:
@@ -696,7 +709,7 @@ def load(src: str | None = None) -> Sdk:
             resolved[name] = Part(
                 name, None, STAND_IN,
                 _describe_failure(name, exc) if present
-                else BUNDLE_REASONS[name])
+                else BUNDLE_REASONS.get(name, f"not bundled: {name}"))
         else:
             patches: tuple[Patch, ...] = ()
             bundled = _bundled_location(name)

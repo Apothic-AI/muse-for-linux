@@ -8,6 +8,7 @@ The app (the TUI) passes everything explicitly, so the user sets nothing:
     --sdk-src PATH           where the musegadget source tree is
     --endpoint PATH          the musegadget service socket
     --version                name, semver and protocol on one line, exit 0
+    --history-check          can this build read chat history? exit 0/1
 
 Absence of ``--transport`` means **real**, never mock: a user must never be
 quietly handed a mock conversation because a flag was forgotten. Mock is
@@ -101,6 +102,10 @@ class Config:
     sdk_src: Path | None = None
     #: The musegadget service socket.
     endpoint: Path = DEFAULT_ENDPOINT
+    #: ``--history-check``: report whether the deterministic chat-history read
+    #: can run here and exit, instead of starting the server. The release gate
+    #: runs this under the runtime interpreter (swarm-q9vd).
+    history_check: bool = False
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -123,6 +128,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--endpoint", type=Path, default=None, metavar="PATH",
         help=f"musegadget service socket (default: {DEFAULT_ENDPOINT})")
+    parser.add_argument(
+        "--history-check", action="store_true",
+        help="report whether the deterministic chat-history read can run here, "
+             "then exit 0 (readable) or 1 (not)")
     parser.add_argument(
         "--version", action="version",
         version=f"muse-core {__version__} protocol {CORE_PROTOCOL}",
@@ -153,4 +162,5 @@ def from_argv(argv: Sequence[str] | None = None) -> Config:
         sdk_src=args.sdk_src or _path(deprecated(SDK_SRC_ENV)),
         endpoint=(args.endpoint or _path(deprecated(ENDPOINT_ENV))
                   or DEFAULT_ENDPOINT),
+        history_check=bool(args.history_check),
     )
