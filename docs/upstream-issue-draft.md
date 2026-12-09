@@ -50,30 +50,24 @@ shape:
 
 20 messages by default, and `?limit=N` is honoured (measured: `?limit=1` → one message, 813 B). `session_id` is a
 real parameter — a well-formed but nonexistent UUID answers `400 invalid_params`, so we can tell "no such chat"
-from "empty chat". We use this read instead of replaying live-subscription buffers, which means `session/load`
-replays real history rather than a reconstruction. It works well and we'd like to rely on it.
+from "empty chat". We are wiring this read in so `session/load` replays real history rather than a reconstruction;
+it works well and we'd like to rely on it.
 
 ### Request 1 — read scopes for `/api/gadget/spaces` and `/api/gadget/feed`
 
 Both routes exist. A gadget credential gets:
 
 ```
-$ curl -i $HOST/api/gadget/spaces
-HTTP/1.1 403
-content-type: text/plain
-content-length: 46
-
+GET /api/gadget/spaces      (direct Link, LinkSession.request, service="gadget")
+→ 403  text/plain  46 bytes
 route not allowed for this credential's scopes
 ```
 
 `/api/gadget/feed` answers identically. That body is *different* from what every other candidate path returns:
 
 ```
-$ curl -i $HOST/api/gadget/ideas
-HTTP/1.1 403
-content-type: text/plain
-content-length: 26
-
+GET /api/gadget/ideas       (same session)
+→ 403  text/plain  26 bytes
 path not allowed via noise
 ```
 
