@@ -1,0 +1,91 @@
+{
+  "channel": "all",
+  "has_more": true,
+  "transcript_revision": 906,
+  "chat_events": [
+    {
+      "agent_id": null,
+      "chat_context": {
+        "chat_id": "6f1c2d4e-0b7a-4c3e-9f5d-2a8b1e0c7d93",
+        "chat_kind": "direct",
+        "device_id": "homelink-b6d2af",
+        "event_kind": "message",
+        "originating_channel": "main",
+        "output_modality": "text",
+        "require_mention": false
+      },
+      "display_text": "first question",
+      "display_text_ready": true,
+      "display_text_updated_at_ms": 1765281600000,
+      "event_name": "message.user",
+      "message_id": "user-msg-11111111-2222-3333-4444-555555555501",
+      "occurred_at_ms": 1765281600000,
+      "parent_agent_id": null,
+      "parent_message_id": null,
+      "payload": {},
+      "reaction_emoji": null,
+      "reply_to_message_id": null,
+      "resources": [],
+      "role": "user",
+      "seq": 904,
+      "transcript_surface": "chat",
+      "visibility": "visible"
+    },
+    {
+      "agent_id": "muse",
+      "chat_context": {
+        "chat_id": "6f1c2d4e-0b7a-4c3e-9f5d-2a8b1e0c7d93",
+        "chat_kind": "direct",
+        "device_id": "homelink-b6d2af",
+        "event_kind": "message",
+        "originating_channel": "main",
+        "output_modality": "text",
+        "require_mention": false
+      },
+      "display_text": "first answer",
+      "display_text_ready": true,
+      "display_text_updated_at_ms": 1765281601000,
+      "event_name": "message.assistant",
+      "message_id": "assistant-msg-11111111-2222-3333-4444-555555555502",
+      "occurred_at_ms": 1765281601000,
+      "parent_agent_id": null,
+      "parent_message_id": null,
+      "payload": {},
+      "reaction_emoji": null,
+      "reply_to_message_id": "11111111-2222-3333-4444-555555555501",
+      "resources": [],
+      "role": "assistant",
+      "seq": 905,
+      "transcript_surface": "chat",
+      "visibility": "visible"
+    },
+    {
+      "agent_id": null,
+      "chat_context": {
+        "chat_id": "6f1c2d4e-0b7a-4c3e-9f5d-2a8b1e0c7d93",
+        "chat_kind": "direct",
+        "device_id": "homelink-b6d2af",
+        "event_kind": "message",
+        "originating_channel": "main",
+        "output_modality": "text",
+        "require_mention": false
+      },
+      "display_text": "second question",
+      "display_text_ready": true,
+      "display_text_updated_at_ms": 1765281602000,
+      "event_name": "message.user",
+      "message_id": "user-msg-11111111-2222-3333-4444-555555555503",
+      "occurred_at_ms": 1765281602000,
+      "parent_agent_id": null,
+      "parent_message_id": null,
+      "payload": {},
+      "reaction_emoji": null,
+      "reply_to_message_id": null,
+      "resources": [],
+      "role": "user",
+      "seq": 906,
+      "transcript_surface": "chat",
+      "visibility": "visible"
+    }
+  ]
+}
