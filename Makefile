@@ -41,6 +41,10 @@ LDFLAGS := -X main.Version=$(VERSION) -X main.Commit=$(COMMIT)
 
 release:
 	@echo "building muse $(VERSION) ($(COMMIT))"
+# Empty first: the builder adds a core version directory and never removes the
+# previous one, so building into an existing DIST would ship every past core with
+# the install and report a size that is not this release.
+	rm -rf $(DIST)
 	cd muse-tui && go run ./cmd/release -out ../$(DIST) -ldflags '$(LDFLAGS)'
 
 # Install REPLACES $(PREFIX)/share/muse. The build and its verification gate run
