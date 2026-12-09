@@ -469,22 +469,35 @@ This is the rule set a lane gets wrong most often, so it is stated as absolutes:
 
 - **Minimum usable size: 60×18.** Below that, print one centred sentence saying
   the terminal is too small and what to press (`q` quit) — not a mangled layout.
-- **No pointer in v1 — a decision (2026-12-02, `swarm-iocg`), not a gap.** No
-  program option turns mouse reporting on (no `tea.WithMouseCellMotion` or
-  `WithMouseAllMotion` in `muse-tui/main.go`'s option list) and no surface
-  handles a pointer message, so nothing in the app is clickable. The shell is
-  keyboard-first end to end: bare letters belong to the composer, every surface
-  key is `alt+<key>`, and the panels take no clicks at all. A clickable control
-  on one screen would therefore be the app's *only* mouse target, and a one-off
-  click no other control shares is worse than an honest key. The app replicates
-  a desktop GUI, but it **is** a terminal program, and a partial pointer path is
-  worse than none because it teaches a person to reach for the mouse where it
-  will not work. `muse-tui/pointer_test.go` fails if a handler appears, so this
-  cannot decay into an accident, and `docs/planning.md` §7 lists a pointer path
-  as not-proven rather than unbuilt. Revisiting it is shell-wide, never
-  per-screen: one pointer model over the rail, the panels, the composer line and
-  the wizard's buttons, with the same words the keys use and a focused-state
-  golden at every tier.
+- **The pointer path — a decision, reversed (2026-12-09, `swarm-7x2p`).**
+  *The original decision, kept legible because it was reversed rather than
+  merely forgotten:* on 2026-12-02 (`swarm-iocg`) the app was deliberately
+  keyboard-only — no program option turned mouse reporting on, no surface
+  handled a pointer message, and nothing was clickable. The reasoning was that a
+  clickable control on one screen would be the app's *only* mouse target, and a
+  partial pointer path teaches a person to reach for the mouse where it will not
+  work. That reasoning held for a partial path; it did not survive a person
+  using the whole app. **Tom, 2026-12-09, from direct use:** "I also noticed I
+  couldn't click anything. Let's ensure it supports mouse interactions." The
+  reversal is his call, not a spec change, and it is shell-wide exactly as the
+  original decision required: one pointer model over the rail, the panels, the
+  composer line and the wizard's buttons.
+
+  What is clickable, in the words the keys use: the icon rail (all seven
+  entries and the hamburger), a chat row (opens it) and `+ new`, the column's
+  search row and its archived menu, the per-chat menu's items, the composer
+  (focus) and the send/stop control, the approval card's option rows, and the
+  action words in the wizard's footer (`enter`, `esc`, `r`). The wheel scrolls
+  the conversation and the chats column; the column's list also scrolls with
+  `ctrl+u`/`ctrl+d`.
+
+  Cell motion, not all motion (`tea.WithMouseCellMotion`). Nothing draws a hover
+  or pressed state — the keyboard-only goldens stay byte-identical — so all-motion
+  would report every pointer movement and throw it away. Switching to
+  `WithMouseAllMotion` needs a hover-state golden at every tier in the same
+  commit. `muse-tui/pointer_test.go` now asserts the opposite of what it used to:
+  the pointer is on and shell-wide, exactly one handler exists, no second hit-box
+  library is used, and every clickable names its keyboard path.
 - **Every clickable has a key.** A rendered affordance that only a pointer could
   reach is a bug, not a style.
 - **No colour-only meaning** (§2), **no glyph-only meaning** (§6).
