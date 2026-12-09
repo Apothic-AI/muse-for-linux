@@ -48,6 +48,7 @@ from acp.schema import (
 from . import herdr, legacy, surfaces
 from .device import DeviceCommands, envelope
 from .extensions import EXTENSIONS, capability_meta
+from .history import HistoryReport
 from .identity import GUIDE
 from .link import (LinkCancelled, LinkError, LinkNotPaired,
                    LinkTransport, make_transport)
@@ -73,6 +74,9 @@ class MuseAgent(Agent):
         self._conn: Client | None = None
         self._sessions: dict[str, dict[str, Any]] = {}
         self._cancel: dict[str, asyncio.Event] = {}
+        # Where a chat's replay came from, kept so the TUI can word its resume
+        # banner from the measured source instead of guessing (swarm-okq9).
+        self._history_reports: dict[str, HistoryReport] = {}
         self._started = False
 
     # -- connection -------------------------------------------------------
@@ -135,13 +139,16 @@ class MuseAgent(Agent):
             session_id, {"cwd": cwd, "messages": []})
         self._cancel.setdefault(session_id, asyncio.Event())
         # Resuming is a replay. The client that just relaunched has no history
-        # of its own, and Link keeps no backlog a client can read, so the agent
-        # streams the chat back in arrival order — the ACP shape for
-        # session/load — and keeps it as the conversation the next prompt
-        # continues rather than starts over.
+        # of its own, so the agent asks the transport for the chat's stored
+        # history (a deterministic direct-Link read where available, else the
+        # live buffer WITH its reason), streams it back in arrival order — the
+        # ACP shape for session/load — and keeps it as the conversation the
+        # next prompt continues rather than starts over.
         if not session["messages"]:
+            report = await self._link.history_report(session_id)
+            self._history_reports[session_id] = report
             replayed = []
-            for event in await self._link.history(session_id):
+            for event in report.events:
                 role, text = event.get("role"), event.get("text") or ""
                 if not text:
                     continue
@@ -338,8 +345,23 @@ class MuseAgent(Agent):
 
     async def _ext_history(self, p: dict) -> dict:
         await self._ensure_link()
-        return {"session_id": p["session_id"],
-                "events": await self._link.history(p["session_id"])}
+        report = await self._link.history_report(p["session_id"])
+        self._history_reports[p["session_id"]] = report
+        return _history_payload(p["session_id"], report)
+
+    async def _ext_history_state(self, p: dict) -> dict:
+        """The last read's provenance, WITHOUT reading again.
+
+        A launch asks this after session/load so its resume banner can name the
+        real source and reason.  No report means no load happened in this
+        process (a freshly minted chat): say so rather than inventing a state.
+        """
+        report = self._history_reports.get(p["session_id"])
+        if report is None:
+            return {"session_id": p["session_id"], "known": False}
+        payload = _history_payload(p["session_id"], report)
+        payload["known"] = True
+        return payload
 
     async def _ext_events(self, p: dict) -> dict:
         await self._ensure_link()
@@ -451,6 +473,20 @@ class MuseAgent(Agent):
 # versions, the wire JSON these produce is byte-identical (1.1.0 adds only an
 # optional `message_id`, which we do not send), so they live here rather than
 # in a vendored copy of a module upstream chose to remove.
+def _history_payload(session_id: str, report: HistoryReport) -> dict:
+    """One answer shape for link/history and link/history_state."""
+    return {
+        "session_id": session_id,
+        "events": [dict(event) for event in report.events],
+        "source": report.source,
+        "note": report.note,
+        "pages": report.pages,
+        "messages": report.messages,
+        "truncated": report.truncated,
+        "authoritative": report.authoritative,
+    }
+
+
 def text_block(text: str) -> TextContentBlock:
     return TextContentBlock(type="text", text=text)
 

@@ -68,3 +68,27 @@ facts are the mount, the measured shape, and the scope gate.
 
 **Evidence (outside the repo):** `~/.local/state/muse-for-linux/probe-2i4t/`
 (`probe.py`, `results.json` with 53 candidate rows, `followup.json`, `README.md`).
+
+## Build-time correction (swarm-okq9, 2026-12-09)
+
+The build-time check this document asked for ("that the ACP session UUID is the Muse
+side-chat id the endpoint selects by") falsified one premise and found the route that
+does work:
+
+- The **gadget mount** (`/api/gadget/chat/history`) serves the **main** chat. A side-chat
+  `session_id` — including one that had just received a reply — is rejected with
+  `400 {"error":{"code":"invalid_params"}}`. The probe's 400 on an all-zeros UUID
+  showed the parameter is validated, not that it selects a side chat.
+- The **daemon mount** `GET /chat/history?session_id=<uuid>` is the side-chat read:
+  `200 {ok, result:{channel, chat_events:[...], has_more, transcript_revision}}`, each
+  event carrying `event_name`, `role`, `seq`, `display_text`,
+  `display_text_ready`, and `chat_context.chat_id` equal to the requested id.
+- The send acknowledgement's `response.session_id` equals the request UUID, so the ACP
+  session id **is** the side-chat id the daemon route selects by.
+- Pagination: the page is the newest `limit` events ascending by `seq`; `has_more`
+  means older events exist; `before_seq=<oldest seq>` fetches them; the server caps
+  `limit` at 200.
+
+`muse-core` therefore reads `GET /chat/history` on the daemon service over its own
+unregistered direct-Link session (`docs/design/chat-history.md`). The gadget-mount shape
+recorded above remains accurate for the main chat and is not used for resume.
