@@ -21,7 +21,8 @@ without re-running its command or reading its artifact.
 | **Test harness** | **YES** | 12 Go packages green; 188 Python tests; lifecycle wall 13/13; provisioning wall (package green, one operator-only SKIP); golden tiers + empty ratchet; mock end-to-end with the explicit flag; red proofs recorded on every behavioural change in this tranche. | A wedged-but-alive core is **not** detected: there is no `core/ping` (`supervisor.go:15`), and §11 now says so instead of claiming a health ping narrows it. |
 | **Security of the install path** | **YES** | the real escalation prefix is unreachable from test code (`PkexecPrefix()` refuses inside a test process, naming `/usr/bin/pkexec` and the incident); pairing, the pair window and the launch path are guarded too; token never on argv/environ/transcript. | The polkit dialog is unproven (no agent process runs here), and an one-shot authorization was observed without a human — so the absent agent is **not** a safety property. |
 | **Muse-app surfaces: Feed, Ideas, Goals, Library, Spaces** | **NO — upstream-blocked** | the gadget Link exposes no read for any of them; the app renders each panel with the bead that would close it, plus a sentinel test that goes red when the SDK grows a path. | `swarm-72k` (blocked). |
-| **Voice notes, chat history over the socket** | **NO — upstream-blocked** | the SDK's socket protocol has no such op; direct Link remains an explicit fallback for voice. | `swarm-931`. |
+| **Chat history on resume** | **YES, with a transport caveat** | a resumed ACP session replays its side chat's stored history, read over a separate unregistered direct-Link session (`GET /chat/history?session_id=<ACP uuid>`, daemon mount; the gadget mount serves only the main chat). Proven by core/TUI tests plus a live read on a copy of the state root. | On `vici` the service pairing is `0600 root:root`, so a **user-run** core degrades to the live buffer and says why; the live proof ran as root against a copy. `swarm-931` is narrowed to the socket history op. |
+| **Voice notes over the socket** | **NO — upstream-blocked** | the SDK's socket protocol has no voice op; direct Link remains an explicit fallback for voice. | `swarm-931`. |
 | **Muse Spaces rendering** | **NO — deferred by decision** | gated on v1 being stable **and** Tom having tested the app. | `swarm-jlu` (P4). |
 | **Pointer/mouse path** | **NO — decision** | keyboard-first; no surface installs a mouse handler, guarded by a structural test. | none. |
 | **Docs** | **YES** | `docs/planning.md` corrected claim by claim against the tree (`swarm-l47d.1`); twelve false or stale claims fixed; the audit table is in `docs/audit/2026-12-08-planning-claims.md`. | none outstanding. |
@@ -44,7 +45,7 @@ without re-running its command or reading its artifact.
 | bead | priority | what it is |
 |---|---|---|
 | `swarm-72k` | blocked | Feed/Ideas/Goals/Library/Spaces reads on the Link — upstream. |
-| `swarm-931` | open | voice notes + history over the socket — upstream ask. |
+| `swarm-931` | open | **history op on the service socket** (narrowed from "voice + history"; history now reads over a separate direct-Link session) — upstream ask. Voice still needs direct Link on this path. |
 | `swarm-jlu` | P4 | Muse Spaces rendering, gated on Tom's test. |
 | `swarm-01i2` | P2 | the named, unreproduced `internal/ui` flake (0 occurrences in `internal/ui` across 18,391 contended executions; kept as an open unknown, not as a defect). |
 | `swarm-l47d.10` (closed) | — | decision recorded: the health ping does not exist; `core/ping` is post-v1. |
