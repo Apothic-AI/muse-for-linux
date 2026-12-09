@@ -41,6 +41,8 @@ from dataclasses import dataclass, field
 
 from . import sdk as sdk_seam
 from .config import DEFAULT_TRANSPORT, TRANSPORT_ENV, deprecated
+from .history import (SOURCE_BUFFER, SOURCE_MOCK, HistoryReader,
+                      HistoryReport, HistoryUnavailable)
 from .mockstore import MockChatStore
 
 MAX_HISTORY_EVENTS = 50  # SDK: history returns at most the newest 50 events
@@ -176,6 +178,20 @@ class LinkTransport:
     async def history(self, session_id: str) -> list[dict]:
         """Newest <=50 events for the chat (``history`` primitive)."""
         raise NotImplementedError
+
+    async def history_report(self, session_id: str) -> HistoryReport:
+        """The chat's history *and* where it came from.
+
+        The default is the transport's own live buffer: honest about being a
+        fallback, never presented as the chat's stored history.  Transports
+        with an authoritative source (mock's store, the deterministic Link
+        read) override this.
+        """
+        events = await self.history(session_id)
+        return HistoryReport(events=events, source=SOURCE_BUFFER,
+                             note=getattr(self, "history_note", None),
+                             pages=0, messages=len(events), truncated=False,
+                             authoritative=False)
 
     async def events(self, session_id: str) -> list[dict]:
         """Live-subscription events buffered for the chat (``events``)."""
@@ -429,6 +445,13 @@ class MockLinkTransport(LinkTransport):
         if session is None:
             return []
         return [dict(e) for e in session.events[-MAX_HISTORY_EVENTS:]]
+
+    async def history_report(self, session_id: str) -> HistoryReport:
+        events = await self.history(session_id)
+        # The mock store is the chat: this is a stored history, not a buffer.
+        return HistoryReport(events=events, source=SOURCE_MOCK, note=None,
+                             pages=1, messages=len(events), truncated=False,
+                             authoritative=True)
 
     async def events(self, session_id: str) -> list[dict]:
         return await self.history(session_id)
@@ -707,6 +730,9 @@ class RealLinkTransport(LinkTransport):
         self._muse_activity: str | None = None  # agent.status activity_text
         self._stream_ended: str | None = None  # last terminal stream failure
         self._stream_note: str | None = None   # last reconnect, for status
+        # The deterministic read opens its OWN unregistered Link session; it
+        # never rides this transport's registered one (swarm-okq9).
+        self._history_reader = HistoryReader()
         self._started = False
 
     # -- lifecycle ------------------------------------------------------
@@ -801,6 +827,7 @@ class RealLinkTransport(LinkTransport):
                 await asyncio.wait_for(self._task, timeout=5)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 self._task.cancel()
+        await self._history_reader.close()
         self._started = False
 
     def _require_session(self):
@@ -1011,6 +1038,22 @@ class RealLinkTransport(LinkTransport):
         self._ensure_subscriber(session_id)
         await asyncio.sleep(0.1)
         return [dict(e) for e in self._buffers.get(session_id, [])[-MAX_HISTORY_EVENTS:]]
+
+    async def history_report(self, session_id: str) -> HistoryReport:
+        """Read the chat's stored history over a private direct Link.
+
+        The ordinary path (this registered session) is untouched.  When the
+        private read is unavailable, the live buffer is returned WITH the
+        reason, so an empty list is never mistaken for an empty chat.
+        """
+        try:
+            return await self._history_reader.read(session_id)
+        except HistoryUnavailable as exc:
+            events = await self.history(session_id)
+            return HistoryReport(events=events, source=SOURCE_BUFFER,
+                                 note=str(exc), pages=0,
+                                 messages=len(events), truncated=False,
+                                 authoritative=False)
 
     async def events(self, session_id: str) -> list[dict]:
         return await self.history(session_id)

@@ -48,6 +48,8 @@ import json
 import os
 import pathlib
 
+from .history import (SOURCE_BUFFER, HistoryReader, HistoryReport,
+                      HistoryUnavailable)
 from .link import (
     MAX_HISTORY_EVENTS,
     LinkError,
@@ -123,6 +125,9 @@ class ServiceLinkTransport(LinkTransport):
         self._activity: str | None = None   # agent.status activity_text
         self._note: str | None = None       # last honest note, for status
         self._state = "not started"         # reachable|unpaired|down|denied
+        # The deterministic read opens its OWN unregistered Link session; the
+        # service still owns every send and subscription (swarm-okq9).
+        self._history_reader = HistoryReader()
 
     @property
     def socket_path(self) -> pathlib.Path:
@@ -149,6 +154,7 @@ class ServiceLinkTransport(LinkTransport):
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        await self._history_reader.close()
         self._started = False
 
     # -- socket ---------------------------------------------------------
@@ -451,6 +457,23 @@ class ServiceLinkTransport(LinkTransport):
         self._ensure_subscriber(session_id)
         await asyncio.sleep(0.1)
         return [dict(e) for e in self._buffers.get(session_id, [])[-MAX_HISTORY_EVENTS:]]
+
+    async def history_report(self, session_id: str) -> HistoryReport:
+        """Read the chat's stored history over a private direct Link.
+
+        The service socket keeps owning the live session (send/subscribe); this
+        read is a separate, unregistered, read-only side session.  When it is
+        unavailable the live buffer is returned WITH the reason, so an empty
+        list is never mistaken for an empty chat.
+        """
+        try:
+            return await self._history_reader.read(session_id)
+        except HistoryUnavailable as exc:
+            events = await self.history(session_id)
+            return HistoryReport(events=events, source=SOURCE_BUFFER,
+                                 note=str(exc), pages=0,
+                                 messages=len(events), truncated=False,
+                                 authoritative=False)
 
     async def events(self, session_id: str) -> list[dict]:
         return await self.history(session_id)

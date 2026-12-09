@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "error": {
+    "code": "invalid_params",
+    "message": "session_id does not name a chat this account can read"
+  }
+}

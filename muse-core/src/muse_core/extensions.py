@@ -74,8 +74,20 @@ EXTENSIONS: dict[str, dict] = {
     },
     "ai.apothic/muse/link/history": {
         "group": "link",
-        "description": "Newest <=50 events for the chat. Link has no backlog: "
-                       "this is what the live subscription observed.",
+        "description": "The chat's history, read deterministically over a "
+                       "private unregistered direct Link (paged, capped at 200) "
+                       "when that capability is available; otherwise the live "
+                       "buffer WITH the reason it fell back. Includes source, "
+                       "note, pages and message count.",
+        "params": ["session_id"],
+        "optional": [],
+    },
+    "ai.apothic/muse/link/history_state": {
+        "group": "link",
+        "description": "Provenance of the history session/load replayed: "
+                       "source, note, pages, message count and truncation, "
+                       "WITHOUT reading again. known:false when no load has "
+                       "happened in this process.",
         "params": ["session_id"],
         "optional": [],
     },
