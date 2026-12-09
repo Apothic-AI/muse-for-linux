@@ -10,9 +10,11 @@ What it holds:
   that is the version written in ``src/muse_core/version.py``;
 * ``importlib.metadata.version("muse-core")`` in the throwaway venv agrees;
 * ``muse_core.__file__`` resolves inside the venv, never inside the repo;
-* the wheel carries the bundled SDK subset with its licence and provenance
-  record, and carries no dependency for the crypto stack the subset
-  deliberately omits (swarm-erj.43);
+* the wheel carries the bundled SDK subset - including the Link client and
+  the Noise closure it imports - with its licence and provenance record, and
+  declares the crypto stack that client needs (swarm-q9vd). Before that bead
+  the subset deliberately omitted it (swarm-erj.43) and every resume degraded
+  to the live buffer;
 * a headless mock conversation works end to end against the installed script:
   ``initialize`` (with the wire contract), ``core/ping``, ``session/new`` and
   ``session/prompt``, with a mock-labelled reply and ``stopReason: end_turn``.
@@ -117,18 +119,22 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
                  "muse_core/_vendor/musegadget/device_guide.py",
                  "muse_core/_vendor/musegadget/reaper.py",
                  "muse_core/_vendor/musegadget/config.py",
+                 "muse_core/_vendor/musegadget/link_client.py",
+                 "muse_core/_vendor/musegadget/tls.py",
+                 "muse_core/_vendor/musegadget/noise/noise_xx.py",
                  "muse_core/_vendor/musegadget/data/guide.md",
                  "muse_core/_vendor/musegadget/LICENSE",
                  "muse_core/_vendor/PROVENANCE.json"):
         assert name in carried, (name, sorted(carried))
 
-    # 2c. The declared set is the shipped set. The SDK - and the crypto stack
-    #     its Link client needs - come from the musegadget service or from a
-    #     developer checkout, so a wheel that declared them would ask every
-    #     user to install something muse-core never imports.
+    # 2c. The declared set is the shipped set. The bundle now carries the Link
+    #     client, so the crypto stack it imports is declared and installed; the
+    #     SDK package itself is not (it is not on PyPI). swarm-erj.43 asserted
+    #     the opposite while the subset carried fileops.py only.
     declared = {re.match(r"[A-Za-z0-9._-]+", dependency).group(0).lower()
                 for dependency in manifest["dependencies"]}
-    assert declared == {"agent-client-protocol", "pydantic"}, manifest["dependencies"]
+    assert declared == {"agent-client-protocol", "pydantic", "cryptography",
+                        "websockets"}, manifest["dependencies"]
 
     # 3. A throwaway venv, and the wheel installed into it with real deps.
     venv = tmp_path / "venv"
@@ -160,7 +166,11 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     #     crypto stack to do it. Measured in site-packages, not in src/, so the
     #     bundle is what answers and not the developer clone beside it.
     seam = _run([str(python), "-c",
-                 "import json, sys, muse_core.sdk as s;"
+                 # Import both wheels the Link client needs: cryptography
+                 # arrives at module scope, websockets only inside the connect
+                 # path, so asserting on sys.modules alone would miss it.
+                 "import json, sys, cryptography, websockets,"
+                 " muse_core.sdk as s;"
                  "s.ACTIVE.verify();"
                  "print(json.dumps({"
                  " 'executor': s.ACTIVE.executor.branch,"
@@ -170,9 +180,11 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
                  " 'fileops': s.ACTIVE.fileops.branch,"
                  " 'fileops_file': s.ACTIVE.fileops.impl.__file__,"
                  " 'problems': s.bundle_problems(),"
-                 " 'crypto': sorted("
+                 # A SET, not a generator: one entry per imported submodule
+                 # made the old '== []' assertion pass on emptiness alone.
+                 " 'crypto': sorted({"
                  "   name.split('.')[0] for name in sys.modules"
-                 "   if name.split('.')[0] in ('cryptography', 'websockets')),"
+                 "   if name.split('.')[0] in ('cryptography', 'websockets')}),"
                  " 'link_client': 'musegadget.link_client' in sys.modules}))"],
                 cwd=str(tmp_path), env=env)
     resolved = json.loads(seam.stdout.strip().splitlines()[-1])
@@ -184,14 +196,17 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     assert resolved["fileops"] == "real", resolved
     assert str(venv) in resolved["fileops_file"], resolved
     assert resolved["problems"] == [], resolved
-    assert resolved["crypto"] == [], resolved
-    assert resolved["link_client"] is False, resolved
+    # The stack arrives with the wheel, so the installed core can import the
+    # Link client without a venv, a checkout or the musegadget service.
+    assert resolved["crypto"] == ["cryptography", "websockets"], resolved
+    assert resolved["link_client"] is True, resolved
 
-    # 4c. And nothing installed a crypto stack for it to import.
+    # 4c. And the crypto stack really is installed beside it - resolved from the
+    #     venv's own site-packages, not from the host.
     site_packages = next(venv.glob("lib/python*/site-packages"))
     installed_names = {path.name.lower() for path in site_packages.iterdir()}
-    assert not any(n.startswith("websockets") for n in installed_names), installed_names
-    assert not any(n.startswith("cryptography") for n in installed_names), installed_names
+    assert any(n.startswith("websockets") for n in installed_names), installed_names
+    assert any(n.startswith("cryptography") for n in installed_names), installed_names
 
     # 5. --version prints the artifact's version, not a hardcoded one.
     printed = _run([str(core), "--version"], cwd=str(tmp_path), env=env)

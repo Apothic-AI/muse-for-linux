@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 
 import pytest
 
@@ -147,18 +148,56 @@ def test_the_bundle_carries_exactly_the_files_provenance_names():
 
 
 
-def test_the_bundled_subset_is_stdlib_only():
-    """The subset must add no dependency to a shipped install."""
+#: The only third-party distributions the bundle may import: the Noise stack
+#: the Link client needs. It is a closed set on purpose - the guard below is
+#: unchanged in strength, only in subject (swarm-q9vd).
+BUNDLE_THIRD_PARTY = {"cryptography", "websockets"}
+
+#: pyproject.toml's declared runtime requirements, read rather than imported.
+PYPROJECT = pathlib.Path(__file__).resolve().parents[1] / "pyproject.toml"
+
+
+def declared_requirement_names() -> set[str]:
+    return {re.split(r"[<>=!~\[;\s]", requirement, maxsplit=1)[0].strip().lower()
+            for requirement in
+            tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["dependencies"]}
+
+
+def test_the_bundled_subset_imports_only_stdlib_and_the_declared_noise_stack():
+    """The subset may import exactly the Noise stack the wheel declares.
+
+    Before swarm-q9vd this asserted "nothing but the standard library", and it
+    was true only because musegadget.link_client was not bundled at all. The
+    Link client is bundled now, so the honest form of the same guard is a
+    CLOSED SET: the third-party imports the bundle is allowed to have, named
+    here, each declared in pyproject.toml. A new import still fails this test.
+    """
     files = bundled_python()
     assert files, f"nothing bundled at {VENDORED}"
 
+    imported: dict[str, set[str]] = {}
     for path in files:
         outside = {name for name in imported_top_levels(path)
                    if name not in sys.stdlib_module_names
                    and name != "musegadget"}
-        assert outside == set(), (
-            f"{path.relative_to(VENDORED)} imports {sorted(outside)}: the "
-            "bundle is meant to need nothing but the standard library")
+        if outside:
+            imported[path.relative_to(VENDORED).as_posix()] = outside
+
+    unexpected = {path: sorted(names) for path, names in imported.items()
+                  if names - BUNDLE_THIRD_PARTY}
+    assert unexpected == {}, (
+        f"the bundle imports third-party modules outside the declared Noise "
+        f"stack {sorted(BUNDLE_THIRD_PARTY)}: {unexpected}")
+
+    observed = set().union(*imported.values()) if imported else set()
+    assert observed == BUNDLE_THIRD_PARTY, (
+        f"the bundle imports {sorted(observed)}, expected exactly "
+        f"{sorted(BUNDLE_THIRD_PARTY)}; if a wheel stopped being needed, "
+        "remove it here AND from pyproject.toml")
+    missing = BUNDLE_THIRD_PARTY - declared_requirement_names()
+    assert missing == set(), (
+        f"the bundle imports {sorted(missing)}, which pyproject.toml does not "
+        "declare: the wheel would not carry it")
 
 
 def _probe_script() -> str:
@@ -322,12 +361,15 @@ def test_the_bundled_executor_serves_device_commands_without_the_link_stack():
     assert ran["ok"] is True, ran
     assert ran["payload"]["stdout"] == "bundled-executor", ran
 
-    # specs() is the registration-envelope check and is the *only* user of the
-    # Link names, so it is the one call that still needs the full SDK. Under
-    # the service transport the musegadget service owns registration, so this
-    # is a boundary, not a regression: assert it is named, not accidental.
-    with pytest.raises(ImportError, match="musegadget.link_client"):
-        running.specs()
+    # specs() is the registration-envelope check and the *only* user of the Link
+    # names. swarm-erj.76 kept that import inside this function so run() needs
+    # no Noise stack; swarm-q9vd then bundled the Link client, so the call now
+    # RESOLVES from this artifact instead of raising. Assert the envelope is
+    # built out of the bundled names - the behaviour the patch protected.
+    specs = running.specs(node_id="probe")
+    assert specs, "specs() returned no command definitions"
+    assert "device.health" in specs, sorted(specs)
+    assert "system.run" in specs, sorted(specs)
 
 
 def test_the_sdk_src_flag_is_authoritative_and_is_taken_back_out(tmp_path,

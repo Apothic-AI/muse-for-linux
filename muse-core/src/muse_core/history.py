@@ -41,9 +41,11 @@ import contextlib
 import os
 import pathlib
 import shutil
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 from urllib.parse import quote
 
@@ -80,6 +82,94 @@ SOURCE_MOCK = "mock"
 
 class HistoryUnavailable(Exception):
     """The deterministic read cannot run; the caller degrades and says why."""
+
+
+#: One sentence, one definition: the reader's refusal and the build gate's
+#: failure mean the same thing, so their wording cannot drift apart.
+LINK_UNAVAILABLE = (
+    "the deterministic history read needs the full musegadget SDK "
+    "(musegadget.link_client), which this core cannot import; the ordinary "
+    "chat path is unaffected and history falls back to what this process "
+    "observed")
+
+
+def sdk_names() -> SimpleNamespace:
+    """The SDK names the deterministic history read needs, imported once.
+
+    One definition, used by :meth:`_DirectLink._ensure` and by
+    :func:`capability`, so the release gate imports exactly the modules the
+    reader imports. A second copy of this list is how a gate goes green on a
+    tree whose reader still fails - the fixture that copies its subject stops
+    modelling it the moment the subject gains a dependency.
+
+    Raises whatever the import raised; each caller decides whether that is a
+    degradation (:class:`HistoryUnavailable`) or a gate failure.
+    """
+    import musegadget
+    from musegadget import config, muse_api, server_hosts, tls
+    from musegadget.identity import load_or_create
+    from musegadget.link_client import DeviceDescription, LinkSession
+
+    return SimpleNamespace(
+        version=getattr(musegadget, "__version__", "unknown"),
+        config=config, muse_api=muse_api, server_hosts=server_hosts, tls=tls,
+        load_or_create=load_or_create,
+        DeviceDescription=DeviceDescription, LinkSession=LinkSession,
+    )
+
+
+#: A chat id that cannot exist upstream. The dry read never leaves the process:
+#: it is answered by the injected fetch below, so no pairing file is opened and
+#: no socket is dialled.
+DRY_SESSION_ID = "00000000-0000-0000-0000-000000000000"
+
+
+async def _dry_fetch(path: str, session_id: str) -> tuple[int, Any]:
+    """One synthetic page in the shape :func:`_page` reads (no I/O)."""
+    return 200, {"ok": True, "result": {"chat_events": [{
+        "event_name": "message.user", "role": "user", "seq": 1,
+        "display_text": "dry read", "display_text_ready": True,
+        "message_id": "dry-read", "chat_context": {"chat_id": session_id},
+    }], "has_more": False}}
+
+
+def capability() -> tuple[bool, str]:
+    """(can this build read history, one line of evidence).
+
+    The artifact-level proof the release gate requires (swarm-q9vd): the SDK
+    imports the reader performs, the modules the Link client needs when it
+    connects, the reader constructed, and one dry paged read through an injected
+    fetch. No pairing file is read, no socket is dialled, and nothing is printed
+    here - so the answer is the same on a build host, in a user's home, and
+    under ``/usr/bin/python3``.
+
+    ``musegadget.link_client`` imports ``websockets`` lazily, inside the connect
+    path, so importing the client alone would pass on a tree that cannot
+    connect. Both wheels are imported explicitly here for that reason.
+    """
+    try:
+        sdk = sdk_names()
+        import cryptography
+        import websockets
+    except Exception as exc:
+        return False, f"{LINK_UNAVAILABLE} ({type(exc).__name__}: {exc})"
+
+    module = sys.modules.get("musegadget.link_client")
+    link_path = getattr(module, "__file__", "?")
+
+    try:
+        HistoryReader()               # the real one: the Link resolves lazily
+        dry = HistoryReader(fetch=_dry_fetch)
+        report = asyncio.run(dry.read(DRY_SESSION_ID, cap=4, page_size=4))
+    except Exception as exc:
+        return False, (f"the SDK imported but the reader cannot run "
+                       f"({type(exc).__name__}: {exc})")
+
+    return True, (
+        f"musegadget.link_client={link_path} reader=constructed "
+        f"crypto=cryptography-{cryptography.__version__},"
+        f"websockets-{websockets.__version__} "
+        f"dry_read=pages={report.pages},events={len(report.events)}")
 
 
 @dataclass(frozen=True)
@@ -202,16 +292,15 @@ class _DirectLink:
                 and not self._task.done()):
             return self._session
         try:
-            import musegadget  # noqa: F401  (version, availability)
-            from musegadget import config, muse_api, server_hosts, tls
-            from musegadget.identity import load_or_create
-            from musegadget.link_client import DeviceDescription, LinkSession
+            sdk = sdk_names()
         except Exception:
-            raise HistoryUnavailable(
-                "the deterministic history read needs the full musegadget SDK "
-                "(musegadget.link_client), which this core cannot import; the "
-                "ordinary chat path is unaffected and history falls back to "
-                "what this process observed") from None
+            raise HistoryUnavailable(LINK_UNAVAILABLE) from None
+        # Local names so the rest of this method reads as it did; the import
+        # closure itself lives in sdk_names(), which the build gate also runs.
+        config, muse_api = sdk.config, sdk.muse_api
+        server_hosts, tls = sdk.server_hosts, sdk.tls
+        load_or_create = sdk.load_or_create
+        DeviceDescription, LinkSession = sdk.DeviceDescription, sdk.LinkSession
 
         try:
             pairing = config.load_json(config.PAIRING_FILE)
@@ -269,7 +358,7 @@ class _DirectLink:
         device = DeviceDescription(
             node_id=identity.node_id,
             display_name="muse-core history",
-            version=getattr(musegadget, "__version__", "unknown"),
+            version=sdk.version,
             commands={},
         )
 

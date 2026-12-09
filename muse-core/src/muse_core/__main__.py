@@ -2,7 +2,9 @@
 
 Configuration is the command line, not the environment: the app passes
 ``--transport``, ``--state-dir``, ``--sdk-src`` and ``--endpoint`` explicitly
-(see :mod:`muse_core.config`). ``--version`` prints the wire contract and exits.
+(see :mod:`muse_core.config`). ``--version`` prints the wire contract and exits;
+``--history-check`` reports whether this build can read chat history and exits
+(the release gate runs it under the runtime interpreter).
 """
 
 from __future__ import annotations
@@ -50,9 +52,18 @@ def build_agent(cfg: config.Config) -> MuseAgent:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    cfg = config.from_argv(argv)
+    if cfg.history_check:
+        # The release gate's question, answered by the shipped entry point, so
+        # a tree proves the capability it will actually run with (swarm-q9vd).
+        from .history import capability
+        ok, detail = capability()
+        print(f"history: {'readable' if ok else 'unavailable'} {detail}",
+              flush=True)
+        raise SystemExit(0 if ok else 1)
     # Installed before the connection exists, so the first request is covered.
     logging.getLogger().addFilter(_ExpectedRequestAnswers())
-    asyncio.run(run_agent(build_agent(config.from_argv(argv))))
+    asyncio.run(run_agent(build_agent(cfg)))
 
 
 if __name__ == "__main__":

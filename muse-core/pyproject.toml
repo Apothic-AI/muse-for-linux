@@ -19,12 +19,17 @@ dependencies = [
     # ceiling stays so a future break cannot install itself silently.
     "agent-client-protocol>=1.1.0,<2",
     "pydantic>=2",
-    # The gadget SDK is deliberately NOT a dependency (swarm-erj.43). What this
-    # artifact carries is musegadget/fileops.py, copied verbatim and stdlib-only
-    # (see muse_core/_vendor, with its hashes in PROVENANCE.json). The SDK's own
-    # wheels - cryptography and websockets - belong to the musegadget
-    # *service*, which the SDK's installer provisions under /opt/musegadget;
-    # declaring them here would install a crypto stack this package never imports.
+    # The Noise stack the bundled Link client needs, declared so the wheel
+    # carries it (swarm-q9vd). muse-core vendors musegadget.link_client and its
+    # closure (muse_core/_vendor, hashes in PROVENANCE.json), and that client
+    # imports cryptography (tls.py, noise/noise_xx.py) and websockets
+    # (link_client.py:336) when it connects. The floors are the gadget SDK's own
+    # (linux/pyproject.toml: cryptography>=3.3.2, websockets>=15); no ceiling is
+    # added here, because a ceiling would refuse a version the SDK accepts.
+    # The SDK *package* is still not a dependency: it is not on PyPI, so nothing
+    # this wheel declares could ever install it (swarm-erj.43 stands for that).
+    "cryptography>=3.3.2",
+    "websockets>=15",
 ]
 
 [project.scripts]

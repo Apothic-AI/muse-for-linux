@@ -60,8 +60,12 @@ def test_the_active_seam_names_its_branch():
 
 def test_a_chosen_stand_in_says_it_was_a_choice_and_not_a_broken_install():
     """Two stand-ins read alike and mean opposite things; the report separates them."""
-    part = sdk_seam.Part("description", None, sdk_seam.STAND_IN,
-                         sdk_seam.BUNDLE_REASONS["description"])
+    # A stand-in reason this build can still produce: the bundle carries every
+    # part now, so the split being tested is "chosen" vs "broken", not a
+    # particular part's fate.
+    reason = ("not bundled: this build ships a reduced subset; --sdk-src with "
+              "an SDK checkout gives the real module")
+    part = sdk_seam.Part("description", None, sdk_seam.STAND_IN, reason)
     line = part.report()
 
     assert "not bundled" in line, line

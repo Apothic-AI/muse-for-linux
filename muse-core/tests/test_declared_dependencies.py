@@ -11,8 +11,12 @@ Two checks, both deterministic and offline:
 * every third-party top-level import in every module muse-core ships is either
   stdlib or provided by a declared dependency (so a new undeclared import fails
   a test instead of a fresh install);
-* ``websockets`` — the SDK's Link client rides on it — is declared with a
-  floor taken from the SDK's own ``pyproject.toml`` and is installed here.
+* the crypto stack the bundled Link client imports — ``cryptography`` and
+  ``websockets`` — IS declared, with floors taken from the SDK's own
+  ``pyproject.toml``, while ``musegadget`` itself is not (it is not on PyPI, so
+  no install of this wheel could supply it). This is the reverse of the
+  swarm-erj.43 check, and the reason is a change of subject: the artifact now
+  ships the Link client, so it now genuinely imports the stack (swarm-q9vd).
 """
 
 from __future__ import annotations
@@ -43,11 +47,16 @@ OPTIONAL_SDK = "musegadget"
 #: official ACP Python SDK installs the ``acp`` package.
 IMPORT_NAMES = {"agent-client-protocol": "acp"}
 
-#: What the gadget SDK itself needs (``~/Code/muse-gadget-sdk/linux/pyproject.toml``:
-#: ``cryptography>=3.3.2``, ``websockets>=15``). Provisioned with the SDK - by its
-#: own installer for the service, or by the developer for a ``--sdk-src`` checkout -
-#: never declared here, where nothing in the shipped core imports it (swarm-erj.43).
+#: What the gadget SDK needs (``~/Code/muse-gadget-sdk/linux/pyproject.toml``:
+#: ``cryptography>=3.3.2``, ``websockets>=15``). The two wheels are declared by
+#: THIS package because the bundle carries the Link client that imports them
+#: (swarm-q9vd); the SDK package is not, because it cannot be installed from
+#: PyPI at all (swarm-erj.43).
 SDK_WHEELS = ("musegadget", "cryptography", "websockets")
+
+#: The wheels this package declares, with the SDK floor each must keep.
+DECLARED_SDK_WHEELS = {"cryptography": "cryptography>=3.3.2",
+                       "websockets": "websockets>=15"}
 
 
 def requirements() -> list[str]:
@@ -139,49 +148,51 @@ def test_every_third_party_import_is_a_declared_dependency(monkeypatch):
         f"[project].dependencies: {undeclared}; declared: {sorted(declared)}")
 
 
-def test_the_sdk_and_its_wheels_are_not_this_artifacts_dependencies():
-    """The SDK is provisioned by its own installer (swarm-erj.43).
+def test_the_declared_wheels_are_the_ones_the_bundled_link_client_imports():
+    """Declare exactly what the artifact imports, and nothing it cannot install.
 
-    muse-core used to declare ``websockets>=15`` so that the direct transport
-    could import ``musegadget.link_client`` from a clone on disk. That
-    declaration was the artifact claiming a dependency it does not carry:
-    the SDK is not on PyPI, so no ``pip install`` of this wheel ever supplied
-    ``musegadget``, and the crypto stack arrived for a clone the user had to
-    make by hand.
+    swarm-erj.43 removed ``websockets`` while the bundle carried only
+    ``fileops.py``: a dependency on a module nothing imports is a claim the
+    wheel cannot honour. swarm-q9vd changed the subject - the bundle now carries
+    ``musegadget.link_client`` and its Noise closure - so the same rule now
+    REQUIRES the declaration, because without it the installed core cannot open
+    the history read at all.
 
-    Now the shipped subset is ``musegadget/fileops.py`` - copied verbatim and
-    proving it (PROVENANCE.json) - and the rest of the SDK belongs to whoever
-    owns the Link: the running ``musegadget`` service, or a developer checkout
-    passed as ``--sdk-src``, whose own pyproject.toml declares
-    ``cryptography>=3.3.2`` and ``websockets>=15``.
-
-    So this asserts the negative, on purpose: declaring them here again would
-    install a crypto stack this package never imports, and would hide which
-    half of the system actually needs it.
+    ``musegadget`` stays undeclared for the original reason, which the change
+    does not touch: it is not on PyPI, so no ``pip install`` of this wheel could
+    ever supply it. The floors are the SDK's own, not invented here.
     """
     declared = {requirement_name(r): r for r in requirements()}
-    for distribution in SDK_WHEELS:
-        assert distribution not in declared, (
-            f"{distribution} is the gadget SDK's requirement, not "
-            f"muse-core's: it is provisioned with the SDK (see README, "
-            f"Real mode) - declared: {sorted(declared)}")
+    assert "musegadget" not in declared, (
+        "musegadget is not on PyPI; declaring it would ask pip for something "
+        f"that cannot be installed - declared: {sorted(declared)}")
+    for distribution, floor in DECLARED_SDK_WHEELS.items():
+        assert distribution in declared, (
+            f"{distribution} is imported by the bundled Link client and must be "
+            f"declared - declared: {sorted(declared)}")
+        assert declared[distribution].startswith(floor), (
+            f"{declared[distribution]!r} must keep the gadget SDK's own floor "
+            f"{floor!r}")
 
 
-def test_the_bundled_subset_needs_nothing_but_the_standard_library():
+def test_the_bundled_subset_imports_nothing_undeclared():
     """The removal above is only honest while this is true of what ships."
 
-    If ``musegadget/fileops.py`` ever grew a third-party import, leaving it
-    undeclared would be a missing dependency dressed as a design decision.
+    Every third-party import in ``_vendor`` must be provided by a declared
+    distribution: the bundle is no longer stdlib-only, so the guard is the
+    precise one - what it imports, we declare.
     """
     vendored = pathlib.Path(muse_core.__file__).parent / "_vendor"
     modules = sorted(vendored.rglob("*.py"))
     assert modules, f"no bundled SDK subset at {vendored}"
 
+    declared = set(declared_distributions())
     for path in modules:
         outside = {name for name in imported_top_levels(path)
                    if name not in sys.stdlib_module_names
                    and name != "musegadget"}  # the bundle's own package
-        assert outside == set(), (
-            f"{path.relative_to(vendored)} imports {sorted(outside)}; the "
-            "bundled subset must stay stdlib-only or these become "
-            "undeclared dependencies of a shipped install")
+        undeclared = outside - declared
+        assert undeclared == set(), (
+            f"{path.relative_to(vendored)} imports {sorted(undeclared)}; the "
+            "bundled subset must import only the standard library, its own "
+            "package, or a distribution pyproject.toml declares")

@@ -42,6 +42,54 @@
     {
       "path": "musegadget/config.py",
       "sha256": "6c1bebe95a1d1e55e68ab1f43e0652d22a055cc7ace7152ca9f7c9ffaed0c464"
+    },
+    {
+      "path": "musegadget/link_client.py",
+      "sha256": "99c65def5e2c77e5c96a61bba8be45f27922937d58d53ac785e3dd6c145ecd3a"
+    },
+    {
+      "path": "musegadget/tls.py",
+      "sha256": "711a4974a1e59142dbde78009724b9f53cfeaf51c491bd3c2eb00963ea049ecf"
+    },
+    {
+      "path": "musegadget/muse_api.py",
+      "sha256": "faaa174506f5f7ea6ff9e476f019ad689c232dd2f91cd0061cf40f17c68f3566"
+    },
+    {
+      "path": "musegadget/server_hosts.py",
+      "sha256": "04a5ed1c3e0d46c4ff4dddd7cbbf575ba4e9a4c3607eac5a59c1057673d3bf72"
+    },
+    {
+      "path": "musegadget/streaming.py",
+      "sha256": "a313651b9438de53ad6c9b49852320d7d11a9e152d80df8eb6c00c2ac025af14"
+    },
+    {
+      "path": "musegadget/identity.py",
+      "sha256": "7e79ee15ba31728d77b654ff2125ff4d789dd46fc98a3d51e6f036e23c51907c"
+    },
+    {
+      "path": "musegadget/noise/__init__.py",
+      "sha256": "cc32eb8d0c2083a5fbaabf7d947a2a926c7b46cba33968eedeb8a9913a8bb827"
+    },
+    {
+      "path": "musegadget/noise/_proto.py",
+      "sha256": "195e5ce6b310e455db41180c9470d42fc942ce7ad47c9871e2885cadc3f9dedd"
+    },
+    {
+      "path": "musegadget/noise/envelope.py",
+      "sha256": "56a667c5b38e5597383c7d9488893dc17026f960790a9dec1f6c448b0ce56a65"
+    },
+    {
+      "path": "musegadget/noise/framing.py",
+      "sha256": "cf4d7e3f8478f917612aaecec80b207a56ba16bc98b4ed39549d56cdc1d3e986"
+    },
+    {
+      "path": "musegadget/noise/noise_xx.py",
+      "sha256": "e90e79cf87f8e44b3b6da095e70dbb1c66bd441eeef753cd1c426acecc7d5157"
+    },
+    {
+      "path": "musegadget/noise/transport.py",
+      "sha256": "6aebb6797193eafa7ea50cc6bb0a42e4f2dbfb1c4637f6aa91f1a9b040f94dbb"
     }
   ],
   "modifications": [
@@ -55,17 +103,51 @@
     }
   ],
   "not_copied": {
-    "musegadget/link_client.py": {
-      "provided_by": "the running musegadget service",
-      "why": "The Link client opens the Noise/WebSocket Link itself (link_client.py:50-53), and under the service transport the already-running musegadget service is the single Link session (docs/design/provisioning.md section 3). muse-core never imports this module and never holds pairing state; a full checkout still supplies DeviceDescription for the direct --transport real path."
-    },
-    "musegadget/muse_api.py, server_hosts.py, tls.py, streaming.py, noise/": {
-      "provided_by": "nothing - not needed",
-      "why": "Imported by link_client.py and the Noise stack (link_client.py:50-53); same reason as link_client."
-    },
     "musegadget/data/musegadget.dinit, musegadget/data/musegadget.openrc, musegadget/data/musegadget.service, musegadget/data/requirements.lock": {
       "provided_by": "the Muse SDK installer, into /opt/musegadget",
       "why": "These are the service's own installation material (dinit service description, OpenRC script, systemd unit, pinned dependency lock), not modules muse-core imports. The SDK installer installs the service; this artifact bundles only what its process imports. Measured against upstream at omissions_measured, not at the pinned commit: data/musegadget.dinit arrived in 9ffecf8 (2026-12-02), after 11995aab."
     }
+  },
+  "cost": {
+    "why": "Bundling musegadget.link_client retires the largest omission this record used to carry, so the price is recorded rather than left to be discovered by whoever next measures an install. The Link client is pure Python; the cost is the Noise stack it imports, which the wheel must now carry because the installed core has no venv and no SDK checkout (swarm-q9vd).",
+    "measured": "2026-12-09",
+    "vendored_python": {
+      "files": 12,
+      "note": "link_client.py, tls.py, muse_api.py, server_hosts.py, streaming.py, identity.py and noise/ (6 files), copied verbatim from the pinned SDK and listed in `copied` above. config.py was already carried and is byte-identical to the SDK's."
+    },
+    "declared_runtime_dependencies": [
+      "cryptography>=3.3.2",
+      "websockets>=15"
+    ],
+    "wheels": [
+      {
+        "distribution": "cryptography",
+        "version_installed": "51.0.1",
+        "wheel_bytes": 4922676,
+        "installed_size": "16 MB",
+        "transitive": [
+          "cffi>=2.0.0 (2.1.1 installed)",
+          "pycparser (3.12 installed)"
+        ]
+      },
+      {
+        "distribution": "websockets",
+        "version_installed": "17.4",
+        "wheel_bytes": 226382,
+        "installed_size": "1.8 MB",
+        "transitive": []
+      }
+    ],
+    "new_transitive_dependencies": {
+      "cffi": "2.1.1 (880 KB) - cryptography's own dependency",
+      "pycparser": "3.12 (556 KB) - cffi's dependency",
+      "typing_extensions": "already installed for pydantic; not new"
+    },
+    "artifact_growth": {
+      "release_tree": "26 MB -> 46 MB (du -sh, whole tree incl. the TUI binary)",
+      "core_lib": "13 MB -> 33 MB (du -sh, the wheel plus its dependencies)",
+      "note": "Measured by building the release tree with muse-tui/cmd/release, installing it into a throwaway prefix, and du -sh on the installed copy against the previously installed one. The ~20 MB difference is cryptography (16 MB) + websockets (1.8 MB) + cffi (880 KB) + pycparser (556 KB); the vendored Link closure adds 684 KB -> 1.1 MB to muse_core itself. These are deliberately NOT the artifact's own byte size: this file is inside the wheel, so a byte count here would describe the previous build."
+    },
+    "verification": "The release gate runs `muse-core --history-check` under the runtime interpreter (muse-tui/internal/coreinstall/verify.go: HistoryCheck). A tree whose core cannot import musegadget.link_client and construct muse_core.history.HistoryReader fails the build, so this bundle cannot regress to the stand-in it replaced."
   }
 }
