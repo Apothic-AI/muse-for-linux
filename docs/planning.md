@@ -216,11 +216,17 @@ Layout, left to right, top to bottom:
   and a dot on Feed for unseen posts. Hamburger at the foot (Settings
   and other panels behind it). Light, dark, and system themes; flat
   tones one step from their neighbour, nothing decorative.
-- **Chats column:** a Search field with a menu (archived chats), **Main
-  chat** pinned at the top, then **Side chats** with a `+`. Each chat has
-  a menu: Make main chat, Pin, Rename (inline), Archive. A blank session
-  reads "New chat"; a dot marks a running chat, a mark marks one waiting
-  for the user. The column collapses to the rail alone.
+- **Chats column:** **Main chat** pinned at the top, then **Side chats**
+  with a `+`. Each chat has a menu: Make main chat, Pin, Rename (inline),
+  Archive. A blank session reads "New chat"; a dot marks a running chat,
+  a mark marks one waiting for the user. The column collapses to the rail
+  alone. **Search is a column you invoke, not a permanent field:** ctrl+F
+  (later, the rail's Search icon) opens a search view in the column's place
+  — the query, the search field's menu (archived chats) and the matching
+  chats, filtered as you type — and enter or esc closes it and puts the chat
+  list back. Below the full-layout threshold the search view takes the
+  conversation pane's place instead, so the key never draws into a pane with
+  no width (swarm-dv5g).
 - **Conversation (middle):** the agent's face and name pinned above the
   conversation with a one-line status that changes as it works:
   connected / thinking... / waiting for you, plus what it is doing and
