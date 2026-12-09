@@ -370,9 +370,33 @@ none of them is upgraded by anything that has merged since.
 | **A live P3 (the SDK service install)** | Same reason: it runs through polkit. The journal's blocked/resume logic is proven; the install itself has never run on a real machine. |
 | **Muse Spaces, Feed, Ideas, Goals, Library** | The Link exposes no read for any of them (`swarm-72k`, sentinel test armed). The app says so in each panel, with the bead that would close it, instead of rendering an empty list. |
 | **Voice notes, chat history over the socket** | `swarm-931`, an upstream ask on the SDK's socket protocol. Until it lands, direct Link stays an explicit fallback for voice. |
-| **A pointer path** | The shell is keyboard-first and no surface installs a mouse handler — a decision, not an oversight (`swarm-iocg` records it and requires a guard that keeps it true). |
+| **A pointer path** — *reversed 2026-12-09* | It was a deliberate keyboard-only decision (`swarm-iocg`, 2026-12-02), and it is now reversed (`swarm-7x2p`): Tom used the app and said "I also noticed I couldn't click anything. Let's ensure it supports mouse interactions." See §11b for what is clickable and how it was verified. The keyboard is unchanged — a click sends the key message the same action already had. |
 | **A core that wedges without exiting** | Crash detection is exit-based; a core that stops answering while alive is not detected. There is **no health ping**: `internal/supervisor/supervisor.go:15` states the ping of section 3.2 is not sent because muse-core has no `core/ping` method, and counting a "method not found" answer as a miss would report a healthy core as dead. Only exit detection and the bounded handshake narrow the wedge. Filed as `swarm-l47d.10`: implement `core/ping` or drop the claim. |
 | **Live-Link behaviour under a real gadget's quirks** | Both live transports were proven against the paired device on `vici` on Dec 1, which is evidence about that device, not a compatibility claim for others. |
+
+### 11b. The pointer decision, reversed (2026-12-09)
+
+For 2026-12-02 through 2026-12-09 this app was deliberately keyboard-only, and a structural test
+(`muse-tui/pointer_test.go`) failed if any file wired a mouse message. The reason was written down at
+the time: a clickable control on one screen would be the app's only mouse target, and a partial
+pointer path teaches a person to reach for the mouse where it will not work.
+
+**Reversed 2026-12-09 by Tom, from direct use of the app:** "I also noticed I couldn't click
+anything. Let's ensure it supports mouse interactions." The original decision is kept here, and in
+`docs/design/design-system.md` §13, because a reversed decision that is quietly rewritten reads as if
+it had never been made.
+
+What landed (`swarm-7x2p`): clicks on the icon rail (all seven entries and the hamburger), a chat row
+(opens that chat) and `+ new`, the column's search row and archived menu, the per-chat menu's items,
+the composer and the send/stop control, the approval card's option rows, and the wizard footer's
+action words; the wheel scrolls the conversation and the chats column. Hit regions are derived in
+`composeFrame`, the same pass that draws the frame, so they move with the layout instead of being
+coordinates that a resize would leave behind. Reporting is **cell motion**, not all motion: no hover
+or pressed state is drawn, so the keyboard-only golden frames are unchanged and per-cell movement
+would be reported and discarded.
+
+The keyboard is not deprecated by any of this: every clickable names the key, typed command or menu it
+stands in for, and `TestEveryClickHasAKeyboardPath` fails when one is added without that.
 
 ### 11a. What the first live runs found (2026-12-03)
 

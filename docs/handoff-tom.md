@@ -60,7 +60,7 @@ is the explicit `muse --mock`.
 | Voice notes, chat history **over the service socket** | Upstream ask on the socket protocol (`swarm-931`). Direct Link remains an explicit fallback for voice. |
 | Spaces *rendering* | Deliberately deferred until v1 is stable **and** you have tested it (`swarm-jlu`, P4). |
 | The agent's face | A picture, not a capability. The rest of the replica target is there. |
-| Mouse/pointer interaction | A decision, not an oversight: keyboard-first, and a structural test keeps it true. |
+| ~~Mouse/pointer interaction~~ | **No longer absent, 2026-12-09 (`swarm-7x2p`).** It was a deliberate keyboard-only decision until you used the app and said you couldn't click anything. Now clickable: the rail, chat rows, `+ new`, the column's search/archived rows, the chat menu, the composer, send, approval options and the wizard's footer words; the wheel scrolls the conversation and the chat list. Every click still has a key. |
 | The elevation dialog and a **real** P3 install | OS-owned and root-only; never run end to end on this machine. The app's behaviour for every documented outcome is tested, and the two defects that made the primary path impossible were fixed this tranche (`.5`, `.6`), but "privileged install works" is still not something I can say. |
 | A core that hangs without exiting | Not detected — there is no `core/ping` yet, and the planning doc now says so instead of claiming a health ping narrows it (`.10`: post-v1). |
 
