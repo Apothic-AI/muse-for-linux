@@ -100,6 +100,14 @@ directory keeps its `root` owner and gains only the other-execute bit (`0701`),
 so the file can be resolved by name and not listed. The device token is never
 copied, never made group- or world-readable, and never printed.
 
+The posture has to be re-applied, and that is measured rather than assumed: the
+SDK service runs as root and its token refresh replaces the pairing with a fresh
+temp inode without preserving ownership (`service.py:287` → `config.save_json`), so
+every rotation leaves the file `0600 root:root` again — a few times a day at the
+`3 * 3600` cadence. `P5b` re-applies it on the next launch (the directory mode
+survives, so only the file is repaired), which is why the launch check exists at
+all. `provisioning.md` §4.4 has the instants and the evidence.
+
 If the repair is declined or fails, the read degrades exactly as before — the
 live buffer plus the reason — and the reason names the repair that is still
 available. That is a visible degradation, not a silent one.
