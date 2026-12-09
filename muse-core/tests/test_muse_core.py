@@ -7,6 +7,7 @@ import os
 import uuid
 
 import pytest
+from acp.exceptions import RequestError
 
 from muse_core.agent import MuseAgent
 from muse_core.device import DeviceCommands
@@ -73,9 +74,14 @@ async def test_load_session_resumes_a_minted_chat_and_refuses_an_unknown_id(agen
     same-process assertion here would not prove it.
     """
     minted = (await agent.new_session(cwd="/tmp", mcp_servers=[])).session_id
-    with pytest.raises(ValueError, match="no Muse side chat"):
+    # A typed JSON-RPC error, not a bare ValueError: the client has to be able
+    # to tell "Muse does not have this chat" (mint a new one) from a fault, and
+    # the core's log must not read like a crash (swarm-c8b4).
+    with pytest.raises(RequestError) as missing:
         await agent.load_session(cwd="/tmp", session_id=str(uuid.uuid4()),
                                  mcp_servers=[])
+    assert missing.value.code == -32002
+    assert "no Muse side chat" in str(missing.value)
     resumed = await agent.load_session(cwd="/tmp", session_id=minted,
                                        mcp_servers=[])
     assert resumed is not None
@@ -104,9 +110,11 @@ async def test_prompt_streams_mock_reply(agent):
 
 @pytest.mark.asyncio
 async def test_prompt_unknown_session_fails(agent):
-    with pytest.raises(ValueError, match="unknown session"):
+    with pytest.raises(RequestError) as missing:
         await agent.prompt([{"type": "text", "text": "hi"}],
                            session_id=str(uuid.uuid4()))
+    assert missing.value.code == -32002
+    assert "unknown session" in str(missing.value)
 
 
 @pytest.mark.asyncio
