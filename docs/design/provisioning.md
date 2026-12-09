@@ -375,12 +375,13 @@ is what "resumable" means here — no re-downloading, no re-pairing.
 | `P3 sdk service` | run `install.sh` (pinned, from the vendored copy) into `/opt/musegadget`, enable+start the unit | root, network, BlueZ, **the SDK token from S3** | service already active and enabled (by evidence, not a remembered flag) |
 | `P4 sdk token` | prompt in the TUI; hand to the privileged step; store in `/var/lib/musegadget/sdk_token` | operator paste | token already present |
 | `P5 pairing window` | open Bluetooth pairing, show `MuseGadgetXXXXXX`, 10-minute window, re-openable | root, the operator's phone | already paired |
+| `P5b pairing access` | make `/var/lib/musegadget/pairing.json` readable by the account that runs the app: `chown` it to that account, `chmod 0600`, and `chmod 0701` on the state directory when the user cannot traverse it (§4.4) | the account's own privileges, plus the elevation path for the chown/chmod | no pairing yet, or the file already opens for that account and is owner-only (by an `open()`, not a stat) |
 | `P6 verify` | socket connect → `muse_name` → one real round trip | paired device | never (this is the pass condition) |
 | `P7 finalize` | write `config.toml` (`transport = "real"`), mark journal complete, GC old artifacts | nothing | never |
 
 `P2` is the only step mock mode needs. That is deliberate: a developer without a
 gadget reaches a working conversation after one step, and the user with a gadget sees
-the same progress machinery for the other six.
+the same progress machinery for the other seven.
 
 **Correction, swarm-8jdb: P3 is not a launch step.** This document had P3 in the launch
 run, and .48's `RunInstaller` carries the SDK token in the privileged child's
@@ -491,6 +492,78 @@ Never a stack trace (the core's tracebacks currently go nowhere at all —
 `client.go:110`), never a bare exit code (`exit 78` from the installer's trust-store
 check becomes "Setup refused to continue because this machine's CA certificates are
 not trusted", with the installer's own line quoted).
+
+### 4.4 P5b — the pairing has to be readable by the user who runs the app (`swarm-okq9`)
+
+The deterministic history read opens `/var/lib/musegadget/pairing.json` to start the
+direct-Link session (`chat-history.md`). The SDK installer creates that file
+root-owned, and on `vici` the directory above it is `0700 root:root` — measured
+2026-12-09: `namei -l` stops at `musegadget` ("Permission denied") and an `open()` as
+the account that runs the app returns `EACCES`. So a user-run core could not read
+history at all, and every resume degraded to the live buffer.
+
+Tom's decision (2026-12-09, `swarm-okq9`): make it readable by the user who runs the
+app, as **product behaviour** rather than a one-off `chmod`. `P5b` does exactly that,
+and nothing else:
+
+| what | value | why |
+|---|---|---|
+| the file's owner | the account that runs the app (`SUDO_USER` → `PKEXEC_UID` → this process) | the same resolution the installer's `choose_account()` uses (`swarm-l47d.5`) |
+| the file's mode | `0600` | owner-only, like an SSH private key; never group- or world-readable |
+| the directory's mode | `0701`, and only when the user cannot traverse it | the least widening that resolves a known name: traverse, no listing. Measured in a two-uid test (2026-12-09): `0700`, `0710` and `0750` all fail; `0701` and `0711` both work, so `0701` is the least |
+| the directory's owner | unchanged (`root`) | the user is given traversal, never the directory |
+
+Detection is an `open()`, never a `stat`: `ReadPairingAccess` opens the file as the
+user and closes it without reading a byte. "It opens" is the only fact that predicts
+the core's own read, and a file that stats cleanly can still refuse to open.
+
+The repair is **one** elevated child, because each spawn is a separate privilege
+prompt. Its argv is `[<escalation>] /bin/sh -c "<commands>"`, where the commands are,
+in order:
+
+```
+/usr/bin/chmod 701 /var/lib/musegadget
+/usr/bin/chown <account>:<group> /var/lib/musegadget/pairing.json
+/usr/bin/chmod 600 /var/lib/musegadget/pairing.json
+```
+
+Every word is single-quoted, `set -e` comes first, and the utilities are absolute
+paths: this runs as root, so `PATH` must not decide which binary runs. When the
+directory is what hid the file, the two file commands are wrapped in
+`if [ -e <path> ]` — that is what keeps an installed-but-unpaired machine from being
+asked to `chown` a file that is not there. The journal sentence names the same
+commands, so the record says what was done rather than that something was.
+
+Four outcomes, and only one of them is silent:
+
+| outcome | journal | what a person sees |
+|---|---|---|
+| already readable | `skipped`, "nothing had to change" | nothing on a healthy launch, and **no child** is spawned |
+| no pairing yet | `skipped`, "there is nothing to make readable" | nothing |
+| repaired | `done`, naming every command | "Made the Muse pairing readable by …" |
+| declined / no dialog / full post-check | `done`, naming the repair still available | "Earlier messages will not be replayed: … Relaunch Muse and approve it" |
+
+The post-check is the evidence: after the child exits 0 the app opens the file again
+and requires success **and** owner-only metadata. A child that reports success and
+changed nothing is a failure with its own sentence — an exit code is not evidence.
+
+The wait is never silent. In the wizard the step row is the animated state ("Making the
+Muse pairing readable", heartbeat every 300 ms). At a launch that happens before the
+TUI exists, `Provision` prints one line first — "making the Muse pairing readable by
+<account>; your system will ask for permission" — because a privilege dialog with no
+line above it reads as a hung start, and writing behind the alt screen would garble it.
+
+**Regressions are detected on every launch, not only on the first run.** An SDK
+reinstall or update recreates the directory and file root-owned, so a journal that
+says `P5b` is done can be describing a machine where it is no longer true. `Provision`
+therefore asks the cheap question (an `open()`, nothing else) at every launch and
+reopens the `P5b` record when the answer says the work is needed again; the step then
+runs and journals afresh. That is also why the step is named `P5b` rather than
+renumbering `P6`/`P7`: a step name is what the journal holds, and renaming a step that
+a machine already recorded as done would make that record unreadable.
+
+What the app does **not** do: it never reads the pairing's contents, never copies it,
+never makes it group- or world-readable, and never `chown`s the directory to the user.
 
 ---
 

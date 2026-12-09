@@ -216,10 +216,14 @@ class _DirectLink:
         try:
             pairing = config.load_json(config.PAIRING_FILE)
         except PermissionError:
+            # The repair is named here because this reader cannot perform it:
+            # the file is the SDK service's, root-owned, and only Muse's launch
+            # path holds the elevation to change that (swarm-okq9).
             raise HistoryUnavailable(
                 f"the pairing file in {config.state_dir()} is not readable by "
-                "this process; the deterministic history read needs the direct "
-                "Link, which the running musegadget service owns (swarm-931)") from None
+                "this process; Muse offers a one-time permission change at "
+                "launch - approve it and relaunch to replay earlier messages. "
+                "History falls back to what this process observed") from None
         except OSError as exc:
             raise HistoryUnavailable(
                 f"the pairing state could not be read ({type(exc).__name__}); "

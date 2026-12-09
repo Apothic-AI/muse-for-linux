@@ -375,7 +375,7 @@ none of them is upgraded by anything that has merged since.
 | **The polkit dialog actually appearing** | No polkit agent process is running on the build machine (`ps` shows only `polkitd`), but do NOT read that as proof that pkexec cannot obtain root here: on 2026-12-08T20:11:25Z a test process was granted one-shot authorization for `org.freedesktop.policykit.exec` (session 9) with nobody at the keyboard and no agent process visible, and the mechanism is unexplained. The absent agent is not a safety property, which is why tests must never be able to name the real escalation prefix (`swarm-l47d.11`). What is proven is the app's behaviour for every documented outcome (declined, no agent, exit 78) — not the OS dialog. This stays attached to `.48` and must not be described as "privileged install works". |
 | **A live P3 (the SDK service install)** | Same reason: it runs through polkit. The journal's blocked/resume logic is proven; the install itself has never run on a real machine. |
 | **Muse Spaces, Feed, Ideas, Goals, Library** | The Link exposes no read for any of them (`swarm-72k`, sentinel test armed). The app says so in each panel, with the bead that would close it, instead of rendering an empty list. |
-| **Voice notes, chat history over the socket** | Chat history is **present** over a separate, unregistered direct-Link read (`GET /chat/history?session_id=<ACP uuid>`, daemon mount) and is replayed on `session/load`; the ordinary send/subscribe path stays the service socket. The socket still has no history op, so `swarm-931` is narrowed to that op. Voice notes still need direct Link on this path. See `docs/design/chat-history.md`. |
+| **Voice notes, chat history over the socket** | Chat history is **present** over a separate, unregistered direct-Link read (`GET /chat/history?session_id=<ACP uuid>`, daemon mount) and is replayed on `session/load`; the ordinary send/subscribe path stays the service socket. The read needs the service's pairing file, so provisioning's `P5b` makes it readable by the account that runs the app (`0600`, user-owned; the directory gains traverse only — §11c). The socket still has no history op, so `swarm-931` is narrowed to that op. Voice notes still need direct Link on this path. See `docs/design/chat-history.md`. |
 | **A pointer path** — *reversed 2026-12-09* | It was a deliberate keyboard-only decision (`swarm-iocg`, 2026-12-02), and it is now reversed (`swarm-7x2p`): Tom used the app and said "I also noticed I couldn't click anything. Let's ensure it supports mouse interactions." See §11b for what is clickable and how it was verified. The keyboard is unchanged — a click sends the key message the same action already had. |
 | **A core that wedges without exiting** | Crash detection is exit-based; a core that stops answering while alive is not detected. There is **no health ping**: `internal/supervisor/supervisor.go:15` states the ping of section 3.2 is not sent because muse-core has no `core/ping` method, and counting a "method not found" answer as a miss would report a healthy core as dead. Only exit detection and the bounded handshake narrow the wedge. Filed as `swarm-l47d.10`: implement `core/ping` or drop the claim. |
 | **Live-Link behaviour under a real gadget's quirks** | Both live transports were proven against the paired device on `vici` on Dec 1, which is evidence about that device, not a compatibility claim for others. |
@@ -403,6 +403,34 @@ would be reported and discarded.
 
 The keyboard is not deprecated by any of this: every clickable names the key, typed command or menu it
 stands in for, and `TestEveryClickHasAKeyboardPath` fails when one is added without that.
+
+### 11c. The pairing posture: readable by the owning user, `0600` (2026-12-09)
+
+For history replay the app has to open the Muse SDK service's pairing file
+(`/var/lib/musegadget/pairing.json`). On `vici` it was `0600 root:root` inside a
+`0700 root:root` directory, so a user-run core could not resolve the path at all and every
+resume showed no earlier messages. Tom's decision on `swarm-okq9` — "Just change the
+permissions of the file" — is implemented as product behaviour, not as a one-off chmod:
+
+- **the posture is the SSH-key posture.** The pairing is `0600`, owned by the account
+  that runs the app, readable by nobody else. It is never copied, never printed, and
+  never group- or world-readable. The directory keeps its `root` owner and gains the
+  other-execute bit only (`0701`) — traverse, no listing — and only when the user cannot
+  already traverse it. That mode is the measured least widening, not a guess.
+- **provisioning catches the change, the launch catches the regression.** `P5b` makes
+  the file readable through the existing elevation path and journals exactly the commands
+  it ran; every launch re-asks the cheap question (an `open()`) and reopens that journal
+  record when an SDK reinstall has reset the ownership. A machine that is already
+  correct spawns nothing.
+- **the proof is an open, not an exit code.** After the elevated child finishes, the app
+  opens the file again and requires owner-only metadata. If the repair is declined or
+  fails, history replay degrades to the live buffer with the reason, and the sentence
+  names the repair that is still available.
+
+What this does **not** prove: no lane applied it (the leader did, on `vici`, through the
+product), and the elevation dialog itself is still OS-owned and unphotographed — see the
+`polkit` row above. `docs/design/provisioning.md` §4.4 is the mechanism;
+`docs/design/chat-history.md` is the read it unblocks.
 
 ### 11a. What the first live runs found (2026-12-03)
 
