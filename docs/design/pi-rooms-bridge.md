@@ -120,3 +120,16 @@ new surface.
   3. Who owns the watcher process: the Muse session, or a supervisor outside it.
      A watcher living inside a session dies with the session, which is exactly
      the failure this design is meant to avoid.
+
+     RESOLVED 2026-12-10 (swarm-lf4g, internal/ui/watch.go): the SESSION owns the
+     stream. `startPiRooms` takes a FACTORY rather than a command line so the CLI
+     resolver stays in one place - the Python bridge already resolves it, and a
+     second resolver in Go would be a second answer to the same question. The
+     session holds the returned cancel and `stopPiRooms` releases it, idempotently.
+
+     The cost is named rather than hidden, because it is the cost this decision
+     accepted: a stream owned by the session ends with the session, so this is a
+     WAKE path, not a liveness claim about the lane. A lane whose session is gone
+     is not being watched by anything it started. A supervisor outside the session
+     is the later option and is not free - it has to outlive the lane it watches
+     without making a dead lane look alive.

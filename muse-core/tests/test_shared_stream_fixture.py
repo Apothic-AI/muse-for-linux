@@ -1,6 +1,6 @@
 """The shared pi-rooms stream fixture, read from the Go side of the tree.
 
-    muse-tui/internal/ui/testdata/pi-rooms-stream.jsonl
+    muse-tui/internal/ui/testdata/fixtures/pi-rooms/pi-rooms-stream.jsonl
 
 The two decoders differ on purpose: rooms.decode_stream keeps a line that is not
 JSON as text, while the Go pump names it. What must not differ is the population -
@@ -19,7 +19,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from muse_core.dropins import rooms  # noqa: E402
 
-FIXTURE = ROOT.parent / "muse-tui" / "internal" / "ui" / "testdata" / "pi-rooms-stream.jsonl"
+FIXTURE = (
+    ROOT.parent / "muse-tui" / "internal" / "ui" / "testdata"
+    / "fixtures" / "pi-rooms" / "pi-rooms-stream.jsonl"
+)
 
 
 def test_the_fixture_exists_on_both_sides():
