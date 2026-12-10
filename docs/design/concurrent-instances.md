@@ -228,3 +228,38 @@ same 223-byte core log and the same four spine rows.
 
 Filed as its own bead rather than folded into swarm-ht7n, because the concurrency
 question is answered and this is a different fault.
+
+## Measurement 5, 2026-12-10: kill one, the other unaffected
+
+Two mock TUIs on distinct state roots. After 10 s the first instance was signalled
+by explicit pid, resolved from ps rather than by a pattern that could match the
+capture wrapper:
+
+  VICTIM=2461008, kill -TERM rc 0
+
+  A (the victim):     34 bytes, spine x 0 — truncated where it was killed, one
+                      'say ok' which is its own composer text
+  B (the survivor):   5018 bytes, spine x 0, 'already running' x 0, one
+                      'mock link' reply line
+
+The survivor kept running and answered. It did not report a refusal, and its state
+root is intact and further along than the victim's:
+
+  A: logs, mock, provision.json, tui.lock
+  B: chats.json, logs, mock, provision.json, tui.lock
+
+B is the only one that reached chats.json, which is what an instance writes once a
+chat exists; A was killed before that point. Both state roots still carry
+tui.lock, which is the release contract working as designed rather than a leftover:
+lock.go does not unlink on purpose, because another process may already hold the
+file.
+
+ACCEPTANCE STATUS AFTER THIS MEASUREMENT
+
+  two instances, two panes, neither refusing ..... MEASURED (measurements 1 and 3)
+  different chats, both send and receive ......... MEASURED headless+real; TUI+real
+                                                  is swarm-wd8e
+  neither refuses or corrupts shared state ....... MEASURED (refused x 0 both runs)
+  kill one, the other unaffected ................. MEASURED (this one)
+  tests for lock/state isolation ................. lock_test.go exists
+  live-verified .................................. PARTIAL: the TUI-on-real cell
