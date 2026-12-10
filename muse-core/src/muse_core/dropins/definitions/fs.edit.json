@@ -1,0 +1,10 @@
+{
+  "description": "Replace one unique anchored span of a text file. Fails when old_text is absent or matches more than once, and reports how many matches it found. Applies atomically and preserves the file mode. Returns a unified diff and the number of lines changed.",
+  "exec": ["__BIN__/fs_edit.py"],
+  "required": {
+    "path": {"type": "string", "description": "File to edit."},
+    "old_text": {"type": "string", "description": "Exact text to replace; must occur exactly once."},
+    "new_text": {"type": "string", "description": "Replacement text."}
+  },
+  "timeout_ms": 30000
+}

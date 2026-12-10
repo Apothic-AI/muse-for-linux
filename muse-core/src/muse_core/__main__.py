@@ -10,6 +10,7 @@ Configuration is the command line, not the environment: the app passes
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from typing import Sequence
 
@@ -61,6 +62,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(f"history: {'readable' if ok else 'unavailable'} {detail}",
               flush=True)
         raise SystemExit(0 if ok else 1)
+    if cfg.dropin_status:
+        # The drift question, answered by the shipped entry point and under the
+        # interpreter this build actually runs with (swarm-e4cl). It writes
+        # nothing, so a drift check cannot repair what it is measuring.
+        from .dropins.install import status
+        print(json.dumps(status(), indent=2), flush=True)
+        raise SystemExit(0)
+    if cfg.install_dropins:
+        from .dropins.install import install
+        report = install()
+        print(json.dumps(report, indent=2), flush=True)
+        raise SystemExit(0 if report["ownership"]["root_ok"] is not False else 1)
     # Installed before the connection exists, so the first request is covered.
     logging.getLogger().addFilter(_ExpectedRequestAnswers())
     asyncio.run(run_agent(build_agent(cfg)))
