@@ -80,8 +80,12 @@ type Model struct {
 	pendingWrite *writePlan
 
 	messages []string // rendered chat lines
-	pending  string   // assistant text still streaming in
-	working  bool
+	// notice is the one line drawn OUTSIDE the transcript: a status the reader
+	// needs, which is not conversation. Only the most recent is kept - the row is
+	// one line, and a queue of stale statuses would be a scrollback of news.
+	notice  string
+	pending string // assistant text still streaming in
+	working bool
 
 	// droppedSeen is how many abandoned update chunks have already been
 	// reported in the transcript, so each loss is shown once.
@@ -482,7 +486,7 @@ func startLines(start Start, t Tokens, g Glyphs, width int) []string {
 		lines = append(lines, t.Render(RoleInkDim,
 			"Connected to muse-core over ACP. Session "+shortID(start.SessionID)+ell+" "+dash+" resumed from an earlier run."))
 		lines = append(lines, restoredMarker(start.SessionID, len(start.History), start.HistoryState, t, g))
-		lines = append(lines, restoredLines(start.History, t, g, width)...) 
+		lines = append(lines, restoredLines(start.History, t, g, width)...)
 	} else {
 		lines = append(lines, t.Render(RoleInkDim,
 			"Connected to muse-core over ACP. Session "+shortID(start.SessionID)+ell+" "+dash+" a fresh Muse side chat."))
@@ -810,7 +814,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.input.SetValue("")
 				m.input.Placeholder = inputHint
 				if text != "" {
-					m.messages = append(m.messages, m.dim(m.glyphsFor().Text(GlyphMenu)+" "+text))
+					m.setNotice(m.glyphsFor().Text(GlyphMenu) + " " + text)
 				}
 				m.render()
 				return m, confirmWriteCmd(m.sender(), *plan, text)
@@ -824,16 +828,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// command is still a client-side read or session control, so it goes
 			// through and fails on its own terms if it needs the core.
 			if (m.down || m.gaveUp) && !strings.HasPrefix(text, "/") {
-				m.messages = append(m.messages, m.dim(
-					"muse-core is not connected - your message is still in the box, nothing was sent"))
+				m.setNotice(
+					"muse-core is not connected - your message is still in the box, nothing was sent")
 				m.render()
 				return m, nil
 			}
 			// A prompt before session/load finishes would be sent to a session the
 			// core has not opened yet. Keep the text and say why (swarm-okq9).
 			if m.resuming && !strings.HasPrefix(text, "/") {
-				m.messages = append(m.messages, m.dim(
-					"still reading earlier messages - your message is still in the box, nothing was sent"))
+				m.setNotice(
+					"still reading earlier messages - your message is still in the box, nothing was sent")
 				m.render()
 				return m, nil
 			}
@@ -980,7 +984,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.recordSession()
 		}
 		if msg.stopReason == "cancelled" {
-			m.messages = append(m.messages, m.dim(m.glyphsFor().Text(GlyphStop)+" stopped - stopReason: cancelled"))
+			m.setNotice(m.glyphsFor().Text(GlyphStop) + " stopped - stopReason: cancelled")
 		}
 		m.noteDropped()
 		m.input.Placeholder = inputHint
@@ -991,7 +995,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.queued) > 0 && msg.stopReason != "cancelled" {
 			next := m.queued[0]
 			m.queued = m.queued[1:]
-			m.messages = append(m.messages, m.dim("sending queued message - next turn"))
+			m.setNotice("sending queued message - next turn")
 			m.messages = append(m.messages, m.userSay(next))
 			m.working = true
 			m.motion = m.motion.With(SignalPulse, SignalClock)
@@ -1001,8 +1005,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.render()
 			return m, tea.Batch(m.sendPromptCmd(next), m.tickCmd())
 		} else if len(m.queued) > 0 {
-			m.messages = append(m.messages, m.dim(fmt.Sprintf(
-				"queued message held after stop (%d) - press enter on an empty box to send it", len(m.queued))))
+			m.setNotice(fmt.Sprintf(
+				"queued message held after stop (%d) - press enter on an empty box to send it", len(m.queued)))
 		}
 		m.render()
 		return m, nil
@@ -1155,7 +1159,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.maybeAutoOpenWizard()
 		return m, nil
 	case statusMsg:
-		m.messages = append(m.messages, m.dim(msg.text))
+		m.setNotice(msg.text)
 		m.render()
 		return m, nil
 	case supervisionMsg:
@@ -1169,8 +1173,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.gaveUp = true
 			m.restart = nil
 			m.err = "muse-core stopped and nothing is restarting it"
-			m.messages = append(m.messages, m.dim(
-				"supervision ended - no further attempt to start muse-core will be made"))
+			m.setNotice(
+				"supervision ended - no further attempt to start muse-core will be made")
 			m.motion = m.motion.Settled()
 			m.render()
 		}
