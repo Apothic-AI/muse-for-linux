@@ -202,9 +202,10 @@ class MuseAgent(Agent):
         await herdr.report("working", session_id, "asking Muse")
         try:
             await self._ensure_link()
-            await self._send_update(
-                session_id, update_agent_thought(
-                    text_block("Asking Muse over Link…")))
+            # No thought block here (swarm-wwad): the transcript is conversation
+            # only. The wait is reported through herdr.report above and drawn by
+            # the client's own status line, animated, cleared when the reply
+            # arrives - it is not a message line.
             reply = await self._ask_with_cancel(text, session_id, cancel)
             if reply is None or cancel.is_set():
                 # Belt and braces: the post-ask check stays, but the race in

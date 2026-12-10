@@ -431,7 +431,7 @@ func New(client *acp.Client, start Start) Model {
 		m.cancelTurn = func() error { return client.Cancel(start.SessionID) }
 		m.loadSession = func(id string) ([]acp.Update, error) { return client.LoadSession(id, "") }
 	}
-	m.messages = startLines(start, m.tokens(), m.glyphsFor())
+	m.messages = startLines(start, m.tokens(), m.glyphsFor(), m.contentWidthOr(0))
 	m.start = start
 	m.startLen = len(m.messages)
 	if plan := start.PendingResume; plan != nil {
@@ -461,7 +461,7 @@ func New(client *acp.Client, start Start) Model {
 // startLines builds the transcript a launch opens with: what was connected,
 // any honest note about the session it could not restore, and — once — the
 // restored history under a marker that names its chat.
-func startLines(start Start, t Tokens, g Glyphs) []string {
+func startLines(start Start, t Tokens, g Glyphs, width int) []string {
 	ell := g.Text(GlyphEllipsis)
 	// The dash between the session and the sentence is typography, not a marker:
 	// the words are identical either way, and mono may not draw an em dash.
@@ -482,7 +482,7 @@ func startLines(start Start, t Tokens, g Glyphs) []string {
 		lines = append(lines, t.Render(RoleInkDim,
 			"Connected to muse-core over ACP. Session "+shortID(start.SessionID)+ell+" "+dash+" resumed from an earlier run."))
 		lines = append(lines, restoredMarker(start.SessionID, len(start.History), start.HistoryState, t, g))
-		lines = append(lines, restoredLines(start.History, t, g)...)
+		lines = append(lines, restoredLines(start.History, t, g, width)...) 
 	} else {
 		lines = append(lines, t.Render(RoleInkDim,
 			"Connected to muse-core over ACP. Session "+shortID(start.SessionID)+ell+" "+dash+" a fresh Muse side chat."))
@@ -513,7 +513,9 @@ func (m *Model) recordSession() {
 		return
 	}
 	m.sessionRecorded = true
-	m.messages = append(m.messages, m.dim("this session is recorded - relaunching resumes this chat"))
+	// Resuming is assumed behaviour, not news (swarm-wwad): the transcript is
+	// conversation only, so a successful record says nothing here. The failure
+	// branch above still speaks, because a record that did not happen is.
 	m.render()
 }
 
@@ -590,7 +592,11 @@ func historySourceClause(state HistoryState) string {
 // restoredLines renders replayed history in arrival order. These updates are
 // complete events from a previous run, so they go straight into the transcript
 // and never through the streaming buffer — nothing here is still arriving.
-func restoredLines(history []acp.Update, t Tokens, g Glyphs) []string {
+// restoredLines draws replayed history through the SAME Bubble the live pane
+// uses (swarm-wwad): a resumed chat must not come back as plain lines beside
+// bubbles drawn for everything after it. Replayed chunks are not still arriving,
+// so Streaming stays off and no caret is drawn.
+func restoredLines(history []acp.Update, t Tokens, g Glyphs, width int) []string {
 	lines := make([]string, 0, len(history))
 	for _, u := range history {
 		if u.Text == "" {
@@ -598,9 +604,9 @@ func restoredLines(history []acp.Update, t Tokens, g Glyphs) []string {
 		}
 		switch u.Kind {
 		case "user_message_chunk":
-			lines = append(lines, t.EmphasisStyle(RoleInk).Render("you")+"  "+u.Text)
+			lines = append(lines, Bubble{Who: "you", Body: u.Text}.Lines(t, g, Motion{}, width)...)
 		case "agent_message_chunk":
-			lines = append(lines, t.EmphasisStyle(RoleAccent).Render("Muse")+"  "+u.Text)
+			lines = append(lines, Bubble{Who: "Muse", Body: u.Text}.Lines(t, g, Motion{}, width)...)
 		default:
 			lines = append(lines, t.Render(RoleInkDim, u.Text))
 		}
@@ -1034,7 +1040,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.start = start
-		lines := startLines(start, m.tokens(), m.glyphsFor())
+		lines := startLines(start, m.tokens(), m.glyphsFor(), m.contentWidthOr(0))
 		var rest []string
 		if m.startLen > 0 && m.startLen <= len(m.messages) {
 			rest = m.messages[m.startLen:]
@@ -1060,7 +1066,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.artifactSeen = map[string]bool{}
 		m.panel = string(SurfaceChats)
 		m.messages = []string{m.dim("Opened chat " + shortID(msg.id) + m.ell() + " - replayed, not received now.")}
-		m.messages = append(m.messages, restoredLines(msg.history, m.tokens(), m.glyphsFor())...)
+		m.messages = append(m.messages, restoredLines(msg.history, m.tokens(), m.glyphsFor(), m.contentWidthOr(0))...)
 		if m.surfaces != nil {
 			m.surfaces.SetFacts(m.surfaceFacts())
 		}
