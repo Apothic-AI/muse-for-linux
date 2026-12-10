@@ -1,0 +1,9 @@
+{
+  "description": "Remove one watcher by id and report what was removed. Absent and removed produce different answers: a missing id is named rather than reported as an empty success.",
+  "exec": ["__BIN__/watchers.py", "cancel"],
+  "required": { "id": { "type": "string", "description": "The watcher id to remove." } },
+  "optional": {
+    "state_dir": { "type": "string", "description": "Directory holding watchers.json. Default MUSE_WATCH_STATE or the user state root." }
+  },
+  "timeout_ms": 30000
+}

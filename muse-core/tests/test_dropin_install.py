@@ -30,11 +30,12 @@ def load(name, path):
 install_mod = load("dropin_install", DROPINS / "install.py")
 sdk_commands = load("sdk_commands", VENDOR / "commands.py")
 
-EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "rooms.py")
+EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "rooms.py", "watchers.py")
 DEFINITIONS = (
     "fs.edit.json", "fs.read_range.json", "rooms.whoami.json", "rooms.dm.json",
     "rooms.post.json", "rooms.read.json", "rooms.list.json",
-    "rooms.watch.json",
+    "rooms.watch.json", "watch.create.json", "watch.list.json",
+    "watch.cancel.json",
 )
 #: Every file an install must place. Written out rather than derived from the
 #: install module, so the pin still fails when the module stops shipping one.
@@ -50,6 +51,9 @@ REQUIRED = {
     "rooms.post": {"room": "room", "body": "hi"},
     "rooms.read": {"target": "inbox"},
     "rooms.watch": {"target": "inbox", "name": "lane"},
+    "watch.create": {"kind": "timer", "prompt": "check in", "params": {"at": 1}},
+    "watch.list": {},
+    "watch.cancel": {"id": "abc123"},
 }
 
 

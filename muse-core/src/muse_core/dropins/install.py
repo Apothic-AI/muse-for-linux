@@ -38,7 +38,7 @@ EXEC_MODE = 0o755
 PLACEHOLDER = "__BIN__"
 
 #: Shipped with this package; installed verbatim into <commands_dir>/bin.
-EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "rooms.py")
+EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "rooms.py", "watchers.py")
 #: Shipped definitions; installed into <commands_dir> with the placeholder resolved.
 DEFINITIONS = (
     "fs.edit.json",
@@ -49,6 +49,9 @@ DEFINITIONS = (
     "rooms.read.json",
     "rooms.list.json",
     "rooms.watch.json",
+    "watch.create.json",
+    "watch.list.json",
+    "watch.cancel.json",
 )
 
 
