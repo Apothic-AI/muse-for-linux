@@ -113,7 +113,11 @@ def classify(returncode: int, stdout: str, stderr: str, verb: str) -> dict:
 def argv_for(verb: str, params: dict) -> tuple[list[str], dict]:
     """Build the argv for one verb, and report a params problem as a result."""
     if verb == "whoami":
-        return ([], {})
+        # The verb IS passed. An empty argv makes runCli print USAGE and exit 0,
+        # because it answers a missing verb with help rather than a usage error —
+        # so the help text arrives as exit 0 and classify() reports it as data.
+        # Found against the LIVE store: every test was green and whoami was wrong.
+        return (["whoami"], {})
     if verb == "list":
         return (["list"], {})
     if verb in BODY_VERBS:

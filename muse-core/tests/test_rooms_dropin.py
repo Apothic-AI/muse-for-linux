@@ -125,8 +125,14 @@ def test_read_rejects_a_bad_target_and_a_bad_cursor():
 
 
 def test_whoami_and_list_take_no_arguments():
-    assert rooms.argv_for("whoami", {}) == ([], {})
+    # 'Take no ARGUMENTS' means no parameters, not no verb. The original form
+    # asserted the empty argv, which pinned the defect: runCli prints USAGE on a
+    # missing verb and exits 0, so the help text was reported as whoami's data.
+    # The live store is what exposed it.
+    assert rooms.argv_for("whoami", {}) == (["whoami"], {})
     assert rooms.argv_for("list", {}) == (["list"], {})
+    for verb in ("whoami", "list"):
+        assert rooms.argv_for(verb, {})[0], verb + " must pass its own verb"
 
 
 def test_an_unknown_verb_is_reported():
