@@ -94,3 +94,32 @@ other unaffected; tests for lock and state isolation; live-verified.
 The kill-one test is the one worth writing first: it is the case the flock design
 already claims to handle, and it is checkable without any of the above decisions
 settled.
+
+## Measurement, 2026-12-10
+
+Two instances launched concurrently on vici through a pty, one per state root
+(`--state-dir /tmp/e4cl-two/a` and `.../b`), each with a prompt:
+
+  A: 5013 bytes, 'already running' x 0, mock reply x 1
+  B: 5014 bytes, 'already running' x 0, mock reply x 1
+
+Both were killed by their own timeout (rc 124 each), which is the harness closing
+the capture, not the instances refusing each other.
+
+WHAT THIS PROVES: design A's premise holds on the TUI side - per-instance state
+roots let two instances coexist, and neither reports the other. That is the part
+the lock governs, so it is the part now measured rather than reasoned.
+
+WHAT IT DOES NOT PROVE, and the distinction matters:
+
+  - The transport was MOCK. Nothing crossed a real Link, so the upstream question
+    in (1) above - concurrent ask/subscribe on one PAIRING - is still unmeasured.
+    Two mock cores cannot contend for a pairing because there is no pairing.
+  - Only the launch path is exercised. The kill-one case, shared write pressure on
+    last-session, and two instances provisioning at once are untouched.
+  - /run/musegadget/musegadget.sock exists on this machine, so a real transport is
+    reachable; the state root holds no pairing.json at the paths checked, so the
+    pairing measurement needs one to be present or a fresh one.
+
+So the acceptance line "two instances, different chats, both send and receive
+concurrently" is met for the TUI and mock layers, and NOT met for the Link.
