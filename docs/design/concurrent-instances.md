@@ -160,3 +160,39 @@ WHAT IT DOES NOT SETTLE:
   - Reaching it needed two hand chowns (pairing.json, then identity.json). P5b
     repairs one file of four; sdk_token and error_report.json are still root:root
     600 and unasked-for so far.
+
+## Measurement 3, 2026-12-10: two TUIs on the real transport
+
+Two TUIs launched concurrently, one per state root, on `--real`:
+
+  A: 17,543 bytes, 'already running' x 0, 'Setup is waiting' x 0
+  B: 17,575 bytes, 'already running' x 0, 'Setup is waiting' x 0
+
+The state roots were cloned from the provisioned root (4.7 MB, 4.4 MB of it the
+relay) with every tui.lock removed, which is why the wizard line is absent here
+and was present in the previous run against FRESH roots. That was the obstacle,
+and cloning cleared it - a fresh state root is unprovisioned, so each TUI entered
+the SDK-token wizard and no turn could run.
+
+WHAT IS MEASURED:
+  - two TUIs coexist on distinct provisioned state roots;
+  - neither refuses the other (the lock half, on the real transport this time);
+  - neither stalls on provisioning;
+  - the two cores started in the same second (113334Z, pids 2399369 and 2399370),
+    so they ran concurrently rather than in sequence.
+
+WHAT IS NOT: a completed turn. Each core log is 223 bytes and holds only the
+trust-store warning about the retired emSign roots - no prompt, no stopReason, no
+reply. The 'session a say ok' string in the capture is the typed composer text,
+not a reply; a reply would have left a line in the core log and did not.
+
+So the acceptance line is met up to and including "neither refuses or corrupts
+shared state", and NOT met at "both send and receive". Whether a reply would
+arrive inside a longer window is unmeasured, and a longer drive is running to find
+out rather than assumed either way.
+
+A method limit worth naming beside it: this drive types through script(1), which is
+coarser than the repo's own pty harness (muse-tui/pty_linux_test.go). The mock
+reply was verified there, by TestTerminalMockReplyAndComposer, not here - so a
+negative result from script(1) is weaker evidence than the same negative from the
+harness.
