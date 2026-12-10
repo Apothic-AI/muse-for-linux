@@ -1,0 +1,28 @@
+{
+  "description": "Read pi-rooms messages. A ROOM takes 'since' (exclusive, oldest first) and keeps a cursor; an INBOX has no sequence number, so it is drained by claiming instead. Two named modes rather than one signature that would silently ignore a cursor.",
+  "exec": [
+    "__BIN__/rooms.py",
+    "read"
+  ],
+  "required": {
+    "target": {
+      "type": "string",
+      "description": "'room' or 'inbox'. Default 'inbox'."
+    }
+  },
+  "optional": {
+    "room": {
+      "type": "string",
+      "description": "Room name, required when target is 'room'."
+    },
+    "since": {
+      "type": "integer",
+      "description": "Return posts with seq greater than this, exclusive. Room only; the store refuses it on an inbox."
+    },
+    "claim": {
+      "type": "boolean",
+      "description": "Inbox only: move to read/ so delivery is durable. Default true."
+    }
+  },
+  "timeout_ms": 30000
+}

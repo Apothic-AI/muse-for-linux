@@ -38,9 +38,17 @@ EXEC_MODE = 0o755
 PLACEHOLDER = "__BIN__"
 
 #: Shipped with this package; installed verbatim into <commands_dir>/bin.
-EXECUTABLES = ("fs_edit.py", "fs_read_range.py")
+EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "rooms.py")
 #: Shipped definitions; installed into <commands_dir> with the placeholder resolved.
-DEFINITIONS = ("fs.edit.json", "fs.read_range.json")
+DEFINITIONS = (
+    "fs.edit.json",
+    "fs.read_range.json",
+    "rooms.whoami.json",
+    "rooms.dm.json",
+    "rooms.post.json",
+    "rooms.read.json",
+    "rooms.list.json",
+)
 
 
 def commands_dir(explicit: str | None = None) -> Path:

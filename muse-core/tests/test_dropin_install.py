@@ -30,7 +30,25 @@ def load(name, path):
 install_mod = load("dropin_install", DROPINS / "install.py")
 sdk_commands = load("sdk_commands", VENDOR / "commands.py")
 
-EXPECTED = {"bin/fs_edit.py", "bin/fs_read_range.py", "fs.edit.json", "fs.read_range.json"}
+EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "rooms.py")
+DEFINITIONS = (
+    "fs.edit.json", "fs.read_range.json", "rooms.whoami.json", "rooms.dm.json",
+    "rooms.post.json", "rooms.read.json", "rooms.list.json",
+)
+#: Every file an install must place. Written out rather than derived from the
+#: install module, so the pin still fails when the module stops shipping one.
+EXPECTED = {"bin/" + name for name in EXECUTABLES} | set(DEFINITIONS)
+#: Per-command required params, so the load arm checks each command against its
+#: own contract rather than handing rooms.read an fs payload.
+REQUIRED = {
+    "fs.edit": {"path": "/tmp/x", "old_text": "a", "new_text": "b"},
+    "fs.read_range": {"path": "/tmp/x"},
+    "rooms.whoami": {},
+    "rooms.list": {},
+    "rooms.dm": {"to": "someone", "body": "hi"},
+    "rooms.post": {"room": "room", "body": "hi"},
+    "rooms.read": {"target": "inbox"},
+}
 
 
 def test_fresh_install_places_every_file(tmp_path):
@@ -97,10 +115,14 @@ def test_sdk_load_reads_an_installed_directory(tmp_path):
     install_mod.install(str(target))
     loaded = sdk_commands.load(target)
     names = [command.name for command in loaded]
-    assert names == ["fs.edit", "fs.read_range"]
+    # Sorted comparison: the loader's order is its own, and this arm is about the
+    # SET of commands, not about ordering it happens to produce.
+    assert sorted(names) == sorted(REQUIRED)
+    assert set(names) == set(REQUIRED)
     for command in loaded:
-        checked = command.check_params({"path": "/tmp/x", "old_text": "a", "new_text": "b"})
-        assert checked["path"] == "/tmp/x"
+        checked = command.check_params(REQUIRED[command.name])
+        for key in REQUIRED[command.name]:
+            assert checked[key] == REQUIRED[command.name][key]
 
 
 def test_bin_subdirectory_does_not_break_load(tmp_path):

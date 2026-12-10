@@ -1,0 +1,10 @@
+{
+  "description": "Live agents, stale registrations, and rooms with post counts.",
+  "exec": [
+    "__BIN__/rooms.py",
+    "list"
+  ],
+  "required": {},
+  "optional": {},
+  "timeout_ms": 30000
+}
