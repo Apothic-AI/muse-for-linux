@@ -123,3 +123,40 @@ WHAT IT DOES NOT PROVE, and the distinction matters:
 
 So the acceptance line "two instances, different chats, both send and receive
 concurrently" is met for the TUI and mock layers, and NOT met for the Link.
+
+## Measurement 2, 2026-12-10: two concurrent sessions over the REAL transport
+
+Two headless `--real` sessions launched in parallel, one per state root, against
+the one running service and its one pairing:
+
+  A: rc 0, session bcbd51e4-a20e-4222-b39c-3534fddd387e, stopReason end_turn,
+     reply "ok", device.health hostname: vici
+  B: rc 0, session 26c6edb9-b276-49b6-b1d4-85999402e190, stopReason end_turn,
+     reply "ok", device.health hostname: vici
+
+CONCURRENCY IS MEASURED, NOT ASSUMED: both core logs carry the same second
+(core-20261210T112950Z) with adjacent pids 2381993 and 2381994, so the two ran at
+the same time rather than one after the other.
+
+WHAT THIS SETTLES: question (1) of the first measurement. One pairing survives
+concurrent sessions - two sessions addressed by their own session ids both asked
+and both were answered, with no refusal and no cross-talk between them. The
+"not obviously blocked upstream" reading in the bead is now a measurement.
+
+WHAT IT DOES NOT SETTLE:
+
+  - These are headless sessions, not two TUIs. The TUI-side concurrency measured
+    earlier (measurement 1) ran on the MOCK transport. Neither half has been run
+    on the real transport end to end, so "two muse instances in two herdr panes"
+    is still not demonstrated as the acceptance states it.
+  - The kill-one case is untouched, and it is the one the flock design already
+    claims to handle.
+  - Both stderr streams carried: "Setup is waiting for your Muse SDK token. The
+    Muse SDK is not installed yet; paste the token in the wizard to finish this
+    step." That is a claim about THIS STATE ROOT's provisioning, not about the
+    service - a fresh state dir has no provisioned core - and the real transport
+    worked anyway through the system service. Do not read that line as the service
+    being absent.
+  - Reaching it needed two hand chowns (pairing.json, then identity.json). P5b
+    repairs one file of four; sdk_token and error_report.json are still root:root
+    600 and unasked-for so far.
