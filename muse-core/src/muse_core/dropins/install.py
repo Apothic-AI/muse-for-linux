@@ -48,6 +48,7 @@ DEFINITIONS = (
     "rooms.post.json",
     "rooms.read.json",
     "rooms.list.json",
+    "rooms.watch.json",
 )
 
 

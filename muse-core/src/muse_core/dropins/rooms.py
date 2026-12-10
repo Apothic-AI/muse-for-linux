@@ -6,7 +6,7 @@ object on stdout, non-zero exit is an error. This one is not the store itself â€
 the pi-rooms extension owns the format â€” so every verb shells out to its CLI and
 reports what the CLI reported.
 
-Verbs: whoami, dm, post, read, list.
+Verbs: whoami, dm, post, read, list, watch.
 
 The CLI's exit codes are NOT all failures, and collapsing them would destroy the
 distinction the store was built to make:
@@ -142,6 +142,90 @@ def argv_for(verb: str, params: dict) -> tuple[list[str], dict]:
     return ([], {"error": "unknown verb: " + verb})
 
 
+#: The streaming verb. Every verb except this one prints exactly ONE compact
+#: JSON object, while `watch` prints one object per LINE. Decoding the whole
+#: payload of a multi-event stream as one object would fail and then report the
+#: raw text as the data, so the two shapes cannot share one decoder.
+STREAM_VERB = "watch"
+
+
+def argv_for_watch(params: dict) -> tuple[list[str], dict]:
+    """Build the argv for `watch`, and report a params problem as a result."""
+    target = params.get("target", "inbox")
+    if target == "inbox":
+        name = params.get("name")
+        if not isinstance(name, str) or not name:
+            return ([], {"error": "watch target=inbox requires a name"})
+        args = ["watch", "--inbox", name]
+        # --claim makes delivery DURABLE: the move into read/ is the receipt, so
+        # a second poll cannot fire on the same message. Recording rather than
+        # reporting is the point, and the flag is the whole mechanism.
+        if params.get("claim", True):
+            args.append("--claim")
+        since = params.get("since")
+        if since is not None:
+            # Passed THROUGH rather than dropped. The store refuses --since on an
+            # inbox, and a wrapper that quietly discards the parameter would
+            # answer a question the store was about to refuse - so the refusal
+            # reaches the caller instead of a silent cursor.
+            if isinstance(since, int) and not isinstance(since, bool) and since >= 0:
+                args += ["--since", str(since)]
+            else:
+                return ([], {"error": "watch since must be an integer >= 0"})
+    elif target == "room":
+        room = params.get("room")
+        if not isinstance(room, str) or not room:
+            return ([], {"error": "watch target=room requires a room name"})
+        args = ["watch", "--room", room]
+        since = params.get("since", 0)
+        if not isinstance(since, int) or isinstance(since, bool) or since < 0:
+            return ([], {"error": "watch since must be an integer >= 0"})
+        args += ["--since", str(since)]
+    else:
+        return ([], {"error": "watch target must be 'room' or 'inbox', got " + str(target)})
+    if params.get("once"):
+        args.append("--once")
+    return (args, {})
+
+
+def decode_stream(stdout: str) -> list[object]:
+    """Decode `watch` output: one JSON object per line, nothing else on stdout."""
+    items: list[object] = []
+    for line in stdout.splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        try:
+            items.append(json.loads(text))
+        except json.JSONDecodeError:
+            # A line that is not JSON is still a line the CLI said, so it is
+            # kept as text rather than dropped and made invisible.
+            items.append(text)
+    return items
+
+
+def classify_stream(returncode: int, stdout: str, stderr: str, verb: str) -> dict:
+    """The same exit-code meanings as classify(), with per-line decoding.
+
+    Exit 3 stays a healthy empty answer here too, and more so than anywhere else:
+    on a long-lived stream "nothing yet" is the answer most polls give, so a
+    wrapper that collapsed it would report a healthy watcher as an outage.
+    """
+    events = decode_stream(stdout)
+    detail = stderr.strip() or stdout.strip()
+    if returncode == RC_DATA:
+        return {"ok": True, "stream": True, "events": events}
+    if returncode == RC_REFUSED:
+        return {"ok": False, "refused": True, "detail": detail}
+    if returncode == RC_USAGE:
+        return {"ok": False, "error": "usage error from " + verb, "detail": detail}
+    if returncode == RC_EMPTY:
+        return {"ok": True, "empty": True, "note": "no new messages", "stream": True}
+    if returncode == RC_STORE:
+        return {"ok": False, "store_unavailable": True, "detail": detail}
+    return {"ok": False, "error": verb + " exited " + str(returncode), "detail": detail}
+
+
 def run(params: dict, verb: str, timeout: float = 30.0) -> dict:
     cli, resolved_by = resolve_cli()
     if cli is None:
@@ -149,7 +233,10 @@ def run(params: dict, verb: str, timeout: float = 30.0) -> dict:
     binary = node()
     if binary is None:
         return {"ok": False, "error": "no node on PATH", "detail": "Node >= 22.18 strips the CLI's TypeScript natively"}
-    args, problem = argv_for(verb, params)
+    if verb == STREAM_VERB:
+        args, problem = argv_for_watch(params)
+    else:
+        args, problem = argv_for(verb, params)
     if problem:
         return {"ok": False, "error": problem["error"], "cli": str(cli), "resolved_by": resolved_by}
     argv = [binary, str(cli)] + args
@@ -165,7 +252,10 @@ def run(params: dict, verb: str, timeout: float = 30.0) -> dict:
         return {"ok": False, "error": verb + " timed out after " + str(timeout) + "s", "argv": argv}
     except OSError as exc:
         return {"ok": False, "error": "cannot run " + str(cli) + ": " + str(exc)}
-    result = classify(completed.returncode, completed.stdout, completed.stderr, verb)
+    if verb == STREAM_VERB:
+        result = classify_stream(completed.returncode, completed.stdout, completed.stderr, verb)
+    else:
+        result = classify(completed.returncode, completed.stdout, completed.stderr, verb)
     result["argv"] = argv
     result["cli"] = str(cli)
     result["resolved_by"] = resolved_by

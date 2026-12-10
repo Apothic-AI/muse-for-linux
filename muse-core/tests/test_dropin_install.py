@@ -34,6 +34,7 @@ EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "rooms.py")
 DEFINITIONS = (
     "fs.edit.json", "fs.read_range.json", "rooms.whoami.json", "rooms.dm.json",
     "rooms.post.json", "rooms.read.json", "rooms.list.json",
+    "rooms.watch.json",
 )
 #: Every file an install must place. Written out rather than derived from the
 #: install module, so the pin still fails when the module stops shipping one.
@@ -48,6 +49,7 @@ REQUIRED = {
     "rooms.dm": {"to": "someone", "body": "hi"},
     "rooms.post": {"room": "room", "body": "hi"},
     "rooms.read": {"target": "inbox"},
+    "rooms.watch": {"target": "inbox", "name": "lane"},
 }
 
 

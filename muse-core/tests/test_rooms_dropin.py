@@ -252,3 +252,120 @@ def test_the_installed_copy_runs_the_way_the_sdk_runs_it(tmp_path):
     result = json.loads(completed.stdout)
     assert result["ok"] is False
     assert "no pi-rooms CLI" in result["error"]
+
+
+def _stub_node_lines(tmp_path, lines, code):
+    """A fake node that answers with several lines and one exit code.
+
+    `watch` is the only verb that prints one object PER LINE, so the stream arms
+    need a stub with more than one line. The single-payload stub above cannot
+    express that shape: printf with a %s argument does not expand its escapes.
+    """
+    stub = tmp_path / "node"
+    fmt = "\\n".join(["%s"] * len(lines))
+    stub.write_text("#!/bin/sh\nprintf '" + fmt + "\\n' " + " ".join(repr(x) for x in lines) + "\nexit " + str(code) + "\n")
+    stub.chmod(0o755)
+    return str(stub)
+
+
+def _stream_result(tmp_path, monkeypatch, lines, code, params=None):
+    cli = tmp_path / "cli.ts"
+    cli.write_text("// stub\n")
+    monkeypatch.setenv("MUSE_PI_ROOMS_CLI", str(cli))
+    monkeypatch.setenv("MUSE_NODE", _stub_node_lines(tmp_path, lines, code))
+    return rooms.run(params if params is not None else {"target": "inbox", "name": "lane"}, "watch")
+
+
+def test_stream_decode_keeps_every_line():
+    # Positive control for the stream path: a known two-line payload must arrive
+    # as two events before any of the absence arms below are believed.
+    events = rooms.decode_stream('{"seq": 1}\n{"seq": 2}\n')
+    assert events == [{"seq": 1}, {"seq": 2}]
+
+
+def test_stream_decode_skips_blank_lines_only():
+    events = rooms.decode_stream('{"seq": 1}\n\n{"seq": 2}\n')
+    assert len(events) == 2
+
+
+def test_stream_decode_keeps_an_unparsable_line_as_text():
+    events = rooms.decode_stream("{\"seq\": 1}\nnot json\n")
+    assert events[0] == {"seq": 1}
+    assert events[1] == "not json"
+
+
+def test_stream_events_are_decoded_not_reported_as_raw_text():
+    result = rooms.classify_stream(0, '{"seq": 1}\n{"seq": 2}\n', "", "watch")
+    assert result["ok"] is True
+    assert result["stream"] is True
+    assert result["events"] == [{"seq": 1}, {"seq": 2}]
+
+
+def test_a_quiet_stream_poll_is_empty_and_not_an_outage():
+    # Exit 3 on a stream is the most common answer a long-lived watcher gives,
+    # so collapsing it here would report a healthy watcher as a broken store.
+    result = rooms.classify_stream(3, "", "", "watch")
+    assert result["ok"] is True
+    assert result["empty"] is True
+    assert "store_unavailable" not in result
+
+
+def test_stream_refusal_and_store_outage_stay_apart():
+    refused = rooms.classify_stream(1, "", "held by pid", "watch")
+    assert refused["refused"] is True and refused["ok"] is False
+    store = rooms.classify_stream(4, "", "store gone", "watch")
+    assert store["store_unavailable"] is True
+
+
+def test_watch_inbox_claims_by_default_and_can_decline():
+    argv, problem = rooms.argv_for_watch({"target": "inbox", "name": "lane"})
+    assert argv == ["watch", "--inbox", "lane", "--claim"]
+    assert problem == {}
+    plain, problem = rooms.argv_for_watch({"target": "inbox", "name": "lane", "claim": False})
+    assert "--claim" not in plain
+
+
+def test_watch_room_takes_a_cursor():
+    argv, problem = rooms.argv_for_watch({"target": "room", "room": "ops", "since": 7})
+    assert argv == ["watch", "--room", "ops", "--since", "7"]
+    assert problem == {}
+
+
+def test_watch_forwards_a_cursor_on_an_inbox_rather_than_dropping_it():
+    # The store refuses --since on an inbox. Forwarding it lets that refusal
+    # reach the caller; dropping it would answer a question already refused.
+    argv, problem = rooms.argv_for_watch({"target": "inbox", "name": "lane", "since": 4})
+    assert "--since" in argv
+    assert "4" in argv
+
+
+def test_watch_rejects_a_bad_target_and_a_bad_cursor():
+    _, problem = rooms.argv_for_watch({"target": "pane"})
+    assert "target" in problem["error"]
+    _, bad = rooms.argv_for_watch({"target": "room", "room": "ops", "since": -1})
+    assert "since" in bad["error"]
+    _, missing = rooms.argv_for_watch({"target": "inbox"})
+    assert "name" in missing["error"]
+
+
+def test_watch_once_is_passed_through():
+    argv, _ = rooms.argv_for_watch({"target": "inbox", "name": "lane", "once": True})
+    assert "--once" in argv
+
+
+def test_run_watch_returns_events_through_the_stream_path(tmp_path, monkeypatch):
+    result = _stream_result(tmp_path, monkeypatch, ['{"seq": 1}', '{"seq": 2}'], 0)
+    assert result["ok"] is True
+    assert result["stream"] is True
+    assert len(result["events"]) == 2
+
+
+def test_run_watch_on_a_quiet_poll_is_not_an_outage(tmp_path, monkeypatch):
+    result = _stream_result(tmp_path, monkeypatch, [], 3)
+    assert result["ok"] is True
+    assert result["empty"] is True
+
+
+def test_run_watch_claims_the_inbox(tmp_path, monkeypatch):
+    result = _stream_result(tmp_path, monkeypatch, [], 3)
+    assert "--claim" in result["argv"]
