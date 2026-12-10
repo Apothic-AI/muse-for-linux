@@ -196,3 +196,35 @@ coarser than the repo's own pty harness (muse-tui/pty_linux_test.go). The mock
 reply was verified there, by TestTerminalMockReplyAndComposer, not here - so a
 negative result from script(1) is weaker evidence than the same negative from the
 harness.
+
+## Measurement 4, 2026-12-10: the failing cell is TUI plus real, and nothing else
+
+One TUI on the real transport against the DEFAULT, already-provisioned root, with
+staged keys:
+
+  rc 124 (its own timeout), 17,018 bytes, spine x 4, 'Setup is waiting' x 0,
+  newest core log 223 bytes
+
+The cloned root is therefore NOT the cause. The same run on the root the headless
+path uses and completes on behaves identically to the cloned ones.
+
+The four cells, each measured rather than inferred:
+
+  headless + real ... WORKS. rc 0, stopReason end_turn, reply "Hey Tom — what's
+                      up?", device.health hostname: vici, 2.9 KiB core log.
+  headless + mock ... works (the earlier headless report, 414 B, 6 lines).
+  TUI + mock ........ WORKS. SPINE=9, ASKING=0, RECORDED=0, REPLY=4 through the
+                      same script(1) drive, on the installed binary.
+  TUI + real ........ NO TURN. spine x 4 in every run, and those rows are the
+                      chat-picker header ("New chat"), not transcript bubbles.
+
+So the failing cell is exactly one: TUI plus real. The drive is exonerated by the
+mock cell, the root by the default-root cell, and the transport by the headless
+cell. What is left is the TUI's interactive path over a real link, which is also
+the only cell the concurrency acceptance depends on.
+
+Window is not the explanation either: 150 s, 260 s and staged keys all produced the
+same 223-byte core log and the same four spine rows.
+
+Filed as its own bead rather than folded into swarm-ht7n, because the concurrency
+question is answered and this is a different fault.
