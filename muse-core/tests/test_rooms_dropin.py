@@ -217,8 +217,17 @@ def test_main_reads_params_from_stdin(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["ok"] is True
 
 
-def test_main_rejects_malformed_params(monkeypatch, capsys):
+def test_main_rejects_malformed_params(tmp_path, monkeypatch, capsys):
     import io
+
+    # Stub the CLI and node, as test_main_reads_params_from_stdin does: without
+    # them this resolves the operator's real pi-rooms CLI under the real lane
+    # identity, whose inbox is held by a live pid, and the empty-params call is
+    # refused for a reason that has nothing to do with parsing.
+    cli = tmp_path / "cli.ts"
+    cli.write_text("// stub\n")
+    monkeypatch.setenv("MUSE_PI_ROOMS_CLI", str(cli))
+    monkeypatch.setenv("MUSE_NODE", _stub_node(tmp_path, "{}", 0))
 
     # Both calls replace stdin: pytest captures it, so reading the real one
     # raises rather than answering, and a test that relies on it measures pytest.
