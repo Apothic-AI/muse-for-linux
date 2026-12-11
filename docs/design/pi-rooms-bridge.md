@@ -1,8 +1,14 @@
 # pi-rooms bridge and watchers for Muse lanes
 
-Status: DESIGN. Nothing here is built. Written 2026-12-10 against the
-pi-rooms CLI as it exists at ~/Code/yellowstone/src/pi-extensions/pi-rooms.
-Labels below say whether a fact was READ, COMPUTED or QUOTED.
+Status: DESIGN, PARTLY BUILT. Written 2026-12-10 against the pi-rooms CLI as it
+exists at ~/Code/yellowstone/src/pi-extensions/pi-rooms. Labels below say whether
+a fact was READ, COMPUTED or QUOTED.
+
+AMENDED 2026-12-11 (swarm-lf4g.1): "nothing here is built" was stale when this
+page was reread. The bridge, the wake path, the session-owned stream, the CLI
+resolver and the drop-ins are built and unit-tested; what was missing was the
+live observation, and the section added at the end records what that observation
+changed about the delivery seam.
 
 ## What the store already gives us
 
@@ -133,3 +139,43 @@ new surface.
      is not being watched by anything it started. A supervisor outside the session
      is the later option and is not free - it has to outlive the lane it watches
      without making a dead lane look alive.
+
+## Delivery enters the event loop, not the model (swarm-lf4g.1, 2026-12-11)
+
+READ from the live observation and then from the code. `pumpPiRooms` runs on a
+goroutine over the model captured when the session started, and `Update` has a
+VALUE receiver, so Bubble Tea owns a copy of it. Appending to `m.queued` inside
+the pump therefore queued into a model nobody renders. Measured on 2026-12-11:
+the probe reached the store (sender rc 0) and the pane never showed an arrival.
+
+The correction is a seam, not a lock. `Model.piRoomsSend` is bound to
+`tea.Program.Send` in `main.go`, so a delivered prompt and a problem line both
+enter the event loop as messages and `Update` does the queueing - the same door a
+message typed while working takes.
+
+THE ORDERING IS PART OF THE FIX, and it cost two live runs to find. `NewProgram`
+takes a Model **value**, so the program owns its own copy: binding the seam on the
+caller's `model` AFTER `NewProgram` binds that copy and leaves the program's nil,
+and the pump then falls back to mutating a model nobody renders. `main.go` now declares
+`var program *tea.Program`, binds a closure over it BEFORE `NewProgram`
+and assigns it immediately after, so the send reaches the program the event loop
+is running. `TestTheSeamMustBeBoundBeforeTheProgramCopiesTheModel` holds both arms
+of that measurement.
+
+Three consequences worth
+keeping:
+
+  - A problem line (blank, or not JSON) is a `piRoomsProblemMsg`, so a dropped
+    line and a line that never arrived stay distinct on screen.
+  - The direct path stays for harnesses that drive a bare `Model` with no
+    program; there the model the harness holds IS the rendered model. It must
+    queue exactly ONCE - never into the copy AND the program.
+  - `Program.Send` returns nothing, and that is the library's contract, not a
+    missing error channel: after the program has exited Send is a documented
+    no-op (bubbletea v1.3.10 tea.go:774). A send into a session already gone is
+    dropped silently, so the seam must not pretend to report it.
+
+The same observation gave `stopPiRooms` its first production caller. A stream
+owned by the session must end with it: Ctrl+C and `/quit` both call it, and the
+cancel closure is shared state, so stopping from a copy of the model ends the
+stream even though the field write does not.
