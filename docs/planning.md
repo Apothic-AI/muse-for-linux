@@ -420,8 +420,16 @@ permissions of the file" — is implemented as product behaviour, not as a one-o
 - **provisioning catches the change, the launch catches the regression.** `P5b` makes
   the file readable through the existing elevation path and journals exactly the commands
   it ran; every launch re-asks the cheap question (an `open()`) and reopens that journal
-  record when an SDK reinstall has reset the ownership. A machine that is already
-  correct spawns nothing.
+  record when the ownership has been reset. A machine that is already correct spawns
+  nothing.
+- **the reset is frequent, and it is the rotation, not only a reinstall.** The SDK
+  service runs as root and `config.save_json` replaces the pairing with a fresh temp
+  inode without preserving ownership (`service.py:287`; measured on `vici` 2026-12-09:
+  rotation at 15:04:25, `P5b` re-chown at 15:39:49, healthy record at 15:40:19). So
+  after each rotation — `TOKEN_REFRESH_AGE_S = 3 * 3600`, a few times a day in practice —
+  the next launch asks once. The directory's `0701` survives, so only the file is
+  re-repaired. The durable cures are upstream: `save_json` preserving the owner, or the
+  `swarm-931` socket history op. `docs/design/provisioning.md` §4.4 has the table.
 - **the proof is an open, not an exit code.** After the elevated child finishes, the app
   opens the file again and requires owner-only metadata. If the repair is declined or
   fails, history replay degrades to the live buffer with the reason, and the sentence

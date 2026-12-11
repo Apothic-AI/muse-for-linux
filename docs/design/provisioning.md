@@ -553,14 +553,45 @@ TUI exists, `Provision` prints one line first — "making the Muse pairing reada
 <account>; your system will ask for permission" — because a privilege dialog with no
 line above it reads as a hung start, and writing behind the alt screen would garble it.
 
-**Regressions are detected on every launch, not only on the first run.** An SDK
-reinstall or update recreates the directory and file root-owned, so a journal that
-says `P5b` is done can be describing a machine where it is no longer true. `Provision`
-therefore asks the cheap question (an `open()`, nothing else) at every launch and
-reopens the `P5b` record when the answer says the work is needed again; the step then
-runs and journals afresh. That is also why the step is named `P5b` rather than
-renumbering `P6`/`P7`: a step name is what the journal holds, and renaming a step that
-a machine already recorded as done would make that record unreadable.
+**Regressions are detected on every launch, not only on the first run — and the
+frequent one is the token rotation.** `Provision` asks the cheap question (an `open()`,
+nothing else) at every launch and reopens the `P5b` record when the answer says the work
+is needed again; the step then runs and journals afresh. That is also why the step is
+named `P5b` rather than renumbering `P6`/`P7`: a step name is what the journal holds,
+and renaming a step that a machine already recorded as done would make that record
+unreadable.
+
+Two things reset the ownership, and the second is the frequent one:
+
+1. **An SDK reinstall or update** recreates the directory and file root-owned, so a
+   journal that says `P5b` is done can describe a machine where it is no longer true.
+2. **Every token rotation.** `musegadget/service.py:287` calls
+   `config.save_json(config.PAIRING_FILE, pairing)`; `save_json` writes a temp in the
+   same directory with `os.open(..., 0o600)` and `os.replace`s it over the pairing, and
+   it never `fchown`s the temp to the file's existing owner. The service runs as root
+   (`ps -o user` → `root`; the unit sets no `User=`), so every rotation leaves
+   `pairing.json` `0600 root:root` again. Measured on `vici` 2026-12-09:
+
+   | instant (local) | what | evidence |
+   |---|---|---|
+   | 15:04:25.962 | the rotation rewrote the file as root | journal "device token rotated"; file **mtime** |
+   | 15:39:49.633 | `P5b` repaired it: `chmod 701` on the dir, `chown` + `chmod 600` on the file | dir **ctime** + mode `0701`; file **ctime** + owner `bitnom:bitnom` |
+   | 15:40:19 | the next launch found it healthy | journal record: `P5b pairing access · skipped · "The Muse pairing is already readable by bitnom; nothing had to change."` |
+
+   `TOKEN_REFRESH_AGE_S = 3 * 3600`, applied lazily on use; the rotations observed on
+   `vici` were 22:16, 02:44, 11:24 and 15:04 — a few times a day. So `P5b` is **not a
+   one-time fix**: the first launch after a rotation finds the ownership reset and asks
+   once. Only the FILE changes back — the directory's `0701` survives, because the SDK's
+   `mkdir(..., mode=0o700, exist_ok=True)` does not re-mode an existing directory — so
+   later repairs are exactly the `chown` + `chmod 600` pair, with no directory command
+   and no existence guard.
+
+The durable cures are upstream: `save_json` preserving the file's ownership across its
+atomic replace (an `fchown` of the temp to the current owner/group before `os.replace` —
+`swarm-8msj`), or the service socket growing the history op the app needs (`swarm-931`)
+so nothing opens the file at all. Until one of those lands, the recurring
+prompt is the honest cost of option (a), and declining it degrades history replay with
+the reason rather than failing silently.
 
 What the app does **not** do: it never reads the pairing's contents, never copies it,
 never makes it group- or world-readable, and never `chown`s the directory to the user.
