@@ -1,0 +1,15 @@
+{
+  "description": "Arm a condition watcher. A watcher is a condition plus a prompt delivered when it fires. Kinds: timer (epoch at), file (fires on mtime moving past arming), process (fires when the pid stops being alive), lane-status and bead-status (need an external probe and report unmeasurable when it cannot answer).",
+  "exec": ["__BIN__/watchers.py", "create"],
+  "required": {
+    "kind": { "type": "string", "description": "timer, file, process, lane-status or bead-status." },
+    "prompt": { "type": "string", "description": "The prompt to deliver when the condition fires." },
+    "params": { "type": "object", "description": "The condition own parameters, e.g. {at: 123} for a timer." }
+  },
+  "optional": {
+    "id": { "type": "string", "description": "Existing id to overwrite. Minted when absent." },
+    "recurring": { "type": "boolean", "description": "Stay armed after firing. Default false." },
+    "state_dir": { "type": "string", "description": "Directory holding watchers.json. Default MUSE_WATCH_STATE or the user state root." }
+  },
+  "timeout_ms": 30000
+}

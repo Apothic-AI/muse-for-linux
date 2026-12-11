@@ -1,0 +1,12 @@
+{
+  "description": "Read a numbered range of lines from a text file. Returns the requested lines with their line numbers, the file's total line count, and whether more lines exist past the returned window.",
+  "exec": ["__BIN__/fs_read_range.py"],
+  "required": {
+    "path": {"type": "string", "description": "File to read."}
+  },
+  "optional": {
+    "offset": {"type": "integer", "description": "First line to return, 1-based. Default 1."},
+    "limit": {"type": "integer", "description": "Maximum lines to return. Default 200, capped at 5000."}
+  },
+  "timeout_ms": 30000
+}

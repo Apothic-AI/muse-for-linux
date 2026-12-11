@@ -128,20 +128,55 @@ def pairing_problem(saved: object) -> str | None:
     return None
 
 
+def _stat_or_none(path: Path) -> os.stat_result | None:
+    """The previous file's ownership, or None when there is no previous file."""
+    try:
+        return os.stat(path)
+    except OSError:
+        return None
+
+
+def _carry_over(tmp: str, previous: os.stat_result) -> None:
+    """Give the replacement inode the previous file's owner and mode.
+
+    os.replace swaps inodes, so the new file would otherwise be owned by whoever
+    wrote it. The service unit sets no User= and runs as root, which is how every
+    token rotation undid the P5b repair (swarm-8msj).
+
+    chown only succeeds for a writer that owns the target's uid - the service
+    does, and so does P5b's repair. When it cannot, the mode is still applied and
+    the owner stays the writer's: degrading is better than failing the write,
+    because a rotation that errored would be worse than one owned by root. The
+    mode is masked to 0o600 so a repair can never widen what it hands on.
+    """
+    try:
+        os.chown(tmp, previous.st_uid, previous.st_gid)
+    except OSError:
+        pass
+    os.chmod(tmp, previous.st_mode & 0o600)
+
+
 def save_json(name: str, data: dict, directory: Path | None = None) -> None:
-    """Atomically write ``data``, readable only by the owner.
+    """Atomically write the data, readable only by the owner.
 
     A crash leaves either the old file or the new one, never a partial file.
+
+    The replacement carries the previous file's owner and mode (swarm-8msj), so
+    rotating a token does not hand the file back to whoever performed the
+    rotation.
     """
     directory = directory or state_dir()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / name
+    previous = _stat_or_none(path)
     tmp = path.with_suffix(path.suffix + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
         f.flush()
         os.fsync(f.fileno())
+    if previous is not None:
+        _carry_over(tmp, previous)
     os.replace(tmp, path)
 
 

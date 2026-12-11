@@ -1,153 +1,157 @@
 {
-  "upstream": "https://github.com/facebookincubator/muse-gadget-sdk",
-  "upstream_subdirectory": "linux/src/musegadget",
-  "commit": "11995aabfb415dd3818a0ab62234b8e0b6da4c46",
-  "commit_date": "2026-11-30",
-  "license": "Apache-2.0",
-  "license_file": "musegadget/LICENSE",
-  "license_repo_path": "LICENSE",
-  "omissions_measured": {
-    "commit": "bb1d2b43ffc717acc015041f2fa6be018b1379d6",
-    "date": "2026-12-09"
+ "upstream": "https://github.com/facebookincubator/muse-gadget-sdk",
+ "upstream_subdirectory": "linux/src/musegadget",
+ "commit": "11995aabfb415dd3818a0ab62234b8e0b6da4c46",
+ "commit_date": "2026-11-30",
+ "license": "Apache-2.0",
+ "license_file": "musegadget/LICENSE",
+ "license_repo_path": "LICENSE",
+ "omissions_measured": {
+  "commit": "bb1d2b43ffc717acc015041f2fa6be018b1379d6",
+  "date": "2026-12-09"
+ },
+ "copied": [
+  {
+   "path": "musegadget/__init__.py",
+   "sha256": "ca05f6c0625ebfb00053734dcaef8cbf00a4c499e962e6e8346c0aa9a2a3d6a9"
   },
-  "copied": [
-    {
-      "path": "musegadget/__init__.py",
-      "sha256": "ca05f6c0625ebfb00053734dcaef8cbf00a4c499e962e6e8346c0aa9a2a3d6a9"
-    },
-    {
-      "path": "musegadget/LICENSE",
-      "sha256": "0353a8ae950232a70f0379a4b8a10b661b2f3e3a598e9411332fc0d4f98947fa"
-    },
-    {
-      "path": "musegadget/fileops.py",
-      "sha256": "566a802ea6621f2af9f7d41a250d89b3947f534300a7e4f198f9c9b86b3f7dcf"
-    },
-    {
-      "path": "musegadget/commands.py",
-      "sha256": "74f11ba3a3be5244a6b861ca64648a10816c6cedd47107cc3263a10bf5068318"
-    },
-    {
-      "path": "musegadget/device_guide.py",
-      "sha256": "35a4e93a51dd39b9525abefa5d8c2b705d78d9a45bea3f84e3da9b906ffbad92"
-    },
-    {
-      "path": "musegadget/data/guide.md",
-      "sha256": "b5fadbf0ad57d8060b999a871bbe1380175cf72c5566fb430bf6a1c3196709f6"
-    },
-    {
-      "path": "musegadget/reaper.py",
-      "sha256": "9057649de5ec157b4ee631677c72754626f819b4f751ad6998a68e330ebff2e1"
-    },
-    {
-      "path": "musegadget/config.py",
-      "sha256": "6c1bebe95a1d1e55e68ab1f43e0652d22a055cc7ace7152ca9f7c9ffaed0c464"
-    },
-    {
-      "path": "musegadget/link_client.py",
-      "sha256": "99c65def5e2c77e5c96a61bba8be45f27922937d58d53ac785e3dd6c145ecd3a"
-    },
-    {
-      "path": "musegadget/tls.py",
-      "sha256": "711a4974a1e59142dbde78009724b9f53cfeaf51c491bd3c2eb00963ea049ecf"
-    },
-    {
-      "path": "musegadget/muse_api.py",
-      "sha256": "faaa174506f5f7ea6ff9e476f019ad689c232dd2f91cd0061cf40f17c68f3566"
-    },
-    {
-      "path": "musegadget/server_hosts.py",
-      "sha256": "04a5ed1c3e0d46c4ff4dddd7cbbf575ba4e9a4c3607eac5a59c1057673d3bf72"
-    },
-    {
-      "path": "musegadget/streaming.py",
-      "sha256": "a313651b9438de53ad6c9b49852320d7d11a9e152d80df8eb6c00c2ac025af14"
-    },
-    {
-      "path": "musegadget/identity.py",
-      "sha256": "7e79ee15ba31728d77b654ff2125ff4d789dd46fc98a3d51e6f036e23c51907c"
-    },
-    {
-      "path": "musegadget/noise/__init__.py",
-      "sha256": "cc32eb8d0c2083a5fbaabf7d947a2a926c7b46cba33968eedeb8a9913a8bb827"
-    },
-    {
-      "path": "musegadget/noise/_proto.py",
-      "sha256": "195e5ce6b310e455db41180c9470d42fc942ce7ad47c9871e2885cadc3f9dedd"
-    },
-    {
-      "path": "musegadget/noise/envelope.py",
-      "sha256": "56a667c5b38e5597383c7d9488893dc17026f960790a9dec1f6c448b0ce56a65"
-    },
-    {
-      "path": "musegadget/noise/framing.py",
-      "sha256": "cf4d7e3f8478f917612aaecec80b207a56ba16bc98b4ed39549d56cdc1d3e986"
-    },
-    {
-      "path": "musegadget/noise/noise_xx.py",
-      "sha256": "e90e79cf87f8e44b3b6da095e70dbb1c66bd441eeef753cd1c426acecc7d5157"
-    },
-    {
-      "path": "musegadget/noise/transport.py",
-      "sha256": "6aebb6797193eafa7ea50cc6bb0a42e4f2dbfb1c4637f6aa91f1a9b040f94dbb"
-    }
-  ],
-  "modifications": [
-    {
-      "path": "musegadget/executor.py",
-      "summary": "Move the musegadget.link_client import (upstream executor.py:41) from module scope into Executor.specs, and default model_id/model_name to None so no import is needed at definition time. run()/system_run()/file_op()/device_health() never touch the Link names; only the registration-envelope check does, and under the service transport the musegadget service owns that. Apache-2.0 4(b): this file is modified and says so.",
-      "upstream_sha256": "6b398519c0c81356f0eefbfd83a8fb1a66ee7b3fdfa96f4782a66f7f31dc6133",
-      "sha256": "90bb8485fc92a5a92d762b858e04ac60ef3a72bd63915b7c7a34dddb43773e24",
-      "patch_sha256": "20f2fdf487048205e39a7f1508356c48ddac8dd1a777443bcfb027d188d4e9c9",
-      "patch": "--- a/musegadget/executor.py\n+++ b/musegadget/executor.py\n@@ -38,10 +38,6 @@\n \n from musegadget import __version__, device_guide, reaper\n from musegadget.commands import DropInCommand, InvalidCommand\n-from musegadget.link_client import (\n-    DEFAULT_MODEL_ID, DEFAULT_MODEL_NAME, DeviceDescription, MAX_CONTROL_MESSAGE_BYTES,\n-    REGISTER_ID_BYTES, encode_message,\n-)\n \n log = logging.getLogger(__name__)\n \n@@ -145,13 +141,25 @@\n         self.drop_ins = dict(self._drop_ins)\n \n     def specs(self, *, node_id: str = \"\", display_name: str = \"\", version: str = __version__,\n-              model_id: str = DEFAULT_MODEL_ID, model_name: str = DEFAULT_MODEL_NAME,\n+              model_id: str | None = None, model_name: str | None = None,\n               guide: str | None = None) -> dict:\n         \"\"\"Admit whole definitions in name order using the actual register envelope.\n \n         Service supplies its metadata. Refused definitions aren't executable; the\n         built-ins are always retained. No command count or character-count estimate.\n         \"\"\"\n+        # Local import (muse-core modification, swarm-erj.76): the Link client pulls\n+        # in the Noise stack (cryptography, websockets), and this package serves the\n+        # device commands without it. run() never touches these names; specs() is\n+        # the registration-envelope check, which belongs to the Link owner.\n+        from musegadget.link_client import (\n+            DEFAULT_MODEL_ID, DEFAULT_MODEL_NAME, DeviceDescription,\n+            MAX_CONTROL_MESSAGE_BYTES, REGISTER_ID_BYTES, encode_message,\n+        )\n+        if model_id is None:\n+            model_id = DEFAULT_MODEL_ID\n+        if model_name is None:\n+            model_name = DEFAULT_MODEL_NAME\n         specs = dict(COMMAND_SPECS)\n         device = DeviceDescription(node_id, display_name, version, specs, model_id, model_name, guide)\n \n"
-    }
-  ],
-  "not_copied": {
-    "musegadget/data/musegadget.dinit, musegadget/data/musegadget.openrc, musegadget/data/musegadget.service, musegadget/data/requirements.lock": {
-      "provided_by": "the Muse SDK installer, into /opt/musegadget",
-      "why": "These are the service's own installation material (dinit service description, OpenRC script, systemd unit, pinned dependency lock), not modules muse-core imports. The SDK installer installs the service; this artifact bundles only what its process imports. Measured against upstream at omissions_measured, not at the pinned commit: data/musegadget.dinit arrived in 9ffecf8 (2026-12-02), after 11995aab."
-    }
+  {
+   "path": "musegadget/LICENSE",
+   "sha256": "0353a8ae950232a70f0379a4b8a10b661b2f3e3a598e9411332fc0d4f98947fa"
   },
-  "cost": {
-    "why": "Bundling musegadget.link_client retires the largest omission this record used to carry, so the price is recorded rather than left to be discovered by whoever next measures an install. The Link client is pure Python; the cost is the Noise stack it imports, which the wheel must now carry because the installed core has no venv and no SDK checkout (swarm-q9vd).",
-    "measured": "2026-12-09",
-    "vendored_python": {
-      "files": 12,
-      "note": "link_client.py, tls.py, muse_api.py, server_hosts.py, streaming.py, identity.py and noise/ (6 files), copied verbatim from the pinned SDK and listed in `copied` above. config.py was already carried and is byte-identical to the SDK's."
-    },
-    "declared_runtime_dependencies": [
-      "cryptography>=3.3.2",
-      "websockets>=15"
-    ],
-    "wheels": [
-      {
-        "distribution": "cryptography",
-        "version_installed": "51.0.1",
-        "wheel_bytes": 4922676,
-        "installed_size": "16 MB",
-        "transitive": [
-          "cffi>=2.0.0 (2.1.1 installed)",
-          "pycparser (3.12 installed)"
-        ]
-      },
-      {
-        "distribution": "websockets",
-        "version_installed": "17.4",
-        "wheel_bytes": 226382,
-        "installed_size": "1.8 MB",
-        "transitive": []
-      }
-    ],
-    "new_transitive_dependencies": {
-      "cffi": "2.1.1 (880 KB) - cryptography's own dependency",
-      "pycparser": "3.12 (556 KB) - cffi's dependency",
-      "typing_extensions": "already installed for pydantic; not new"
-    },
-    "artifact_growth": {
-      "release_tree": "26 MB -> 46 MB (du -sh, whole tree incl. the TUI binary)",
-      "core_lib": "13 MB -> 33 MB (du -sh, the wheel plus its dependencies)",
-      "note": "Measured by building the release tree with muse-tui/cmd/release, installing it into a throwaway prefix, and du -sh on the installed copy against the previously installed one. The ~20 MB difference is cryptography (16 MB) + websockets (1.8 MB) + cffi (880 KB) + pycparser (556 KB); the vendored Link closure adds 684 KB -> 1.1 MB to muse_core itself. These are deliberately NOT the artifact's own byte size: this file is inside the wheel, so a byte count here would describe the previous build."
-    },
-    "verification": "The release gate runs `muse-core --history-check` under the runtime interpreter (muse-tui/internal/coreinstall/verify.go: HistoryCheck). A tree whose core cannot import musegadget.link_client and construct muse_core.history.HistoryReader fails the build, so this bundle cannot regress to the stand-in it replaced."
+  {
+   "path": "musegadget/fileops.py",
+   "sha256": "566a802ea6621f2af9f7d41a250d89b3947f534300a7e4f198f9c9b86b3f7dcf"
+  },
+  {
+   "path": "musegadget/commands.py",
+   "sha256": "74f11ba3a3be5244a6b861ca64648a10816c6cedd47107cc3263a10bf5068318"
+  },
+  {
+   "path": "musegadget/device_guide.py",
+   "sha256": "35a4e93a51dd39b9525abefa5d8c2b705d78d9a45bea3f84e3da9b906ffbad92"
+  },
+  {
+   "path": "musegadget/data/guide.md",
+   "sha256": "b5fadbf0ad57d8060b999a871bbe1380175cf72c5566fb430bf6a1c3196709f6"
+  },
+  {
+   "path": "musegadget/reaper.py",
+   "sha256": "9057649de5ec157b4ee631677c72754626f819b4f751ad6998a68e330ebff2e1"
+  },
+  {
+   "path": "musegadget/link_client.py",
+   "sha256": "99c65def5e2c77e5c96a61bba8be45f27922937d58d53ac785e3dd6c145ecd3a"
+  },
+  {
+   "path": "musegadget/tls.py",
+   "sha256": "711a4974a1e59142dbde78009724b9f53cfeaf51c491bd3c2eb00963ea049ecf"
+  },
+  {
+   "path": "musegadget/muse_api.py",
+   "sha256": "faaa174506f5f7ea6ff9e476f019ad689c232dd2f91cd0061cf40f17c68f3566"
+  },
+  {
+   "path": "musegadget/server_hosts.py",
+   "sha256": "04a5ed1c3e0d46c4ff4dddd7cbbf575ba4e9a4c3607eac5a59c1057673d3bf72"
+  },
+  {
+   "path": "musegadget/streaming.py",
+   "sha256": "a313651b9438de53ad6c9b49852320d7d11a9e152d80df8eb6c00c2ac025af14"
+  },
+  {
+   "path": "musegadget/identity.py",
+   "sha256": "7e79ee15ba31728d77b654ff2125ff4d789dd46fc98a3d51e6f036e23c51907c"
+  },
+  {
+   "path": "musegadget/noise/__init__.py",
+   "sha256": "cc32eb8d0c2083a5fbaabf7d947a2a926c7b46cba33968eedeb8a9913a8bb827"
+  },
+  {
+   "path": "musegadget/noise/_proto.py",
+   "sha256": "195e5ce6b310e455db41180c9470d42fc942ce7ad47c9871e2885cadc3f9dedd"
+  },
+  {
+   "path": "musegadget/noise/envelope.py",
+   "sha256": "56a667c5b38e5597383c7d9488893dc17026f960790a9dec1f6c448b0ce56a65"
+  },
+  {
+   "path": "musegadget/noise/framing.py",
+   "sha256": "cf4d7e3f8478f917612aaecec80b207a56ba16bc98b4ed39549d56cdc1d3e986"
+  },
+  {
+   "path": "musegadget/noise/noise_xx.py",
+   "sha256": "e90e79cf87f8e44b3b6da095e70dbb1c66bd441eeef753cd1c426acecc7d5157"
+  },
+  {
+   "path": "musegadget/noise/transport.py",
+   "sha256": "6aebb6797193eafa7ea50cc6bb0a42e4f2dbfb1c4637f6aa91f1a9b040f94dbb"
   }
+ ],
+ "modifications": [
+  {
+   "path": "musegadget/executor.py",
+   "summary": "Move the musegadget.link_client import (upstream executor.py:41) from module scope into Executor.specs, and default model_id/model_name to None so no import is needed at definition time. run()/system_run()/file_op()/device_health() never touch the Link names; only the registration-envelope check does, and under the service transport the musegadget service owns that. Apache-2.0 4(b): this file is modified and says so.",
+   "upstream_sha256": "6b398519c0c81356f0eefbfd83a8fb1a66ee7b3fdfa96f4782a66f7f31dc6133",
+   "sha256": "90bb8485fc92a5a92d762b858e04ac60ef3a72bd63915b7c7a34dddb43773e24",
+   "patch_sha256": "20f2fdf487048205e39a7f1508356c48ddac8dd1a777443bcfb027d188d4e9c9",
+   "patch": "--- a/musegadget/executor.py\n+++ b/musegadget/executor.py\n@@ -38,10 +38,6 @@\n \n from musegadget import __version__, device_guide, reaper\n from musegadget.commands import DropInCommand, InvalidCommand\n-from musegadget.link_client import (\n-    DEFAULT_MODEL_ID, DEFAULT_MODEL_NAME, DeviceDescription, MAX_CONTROL_MESSAGE_BYTES,\n-    REGISTER_ID_BYTES, encode_message,\n-)\n \n log = logging.getLogger(__name__)\n \n@@ -145,13 +141,25 @@\n         self.drop_ins = dict(self._drop_ins)\n \n     def specs(self, *, node_id: str = \"\", display_name: str = \"\", version: str = __version__,\n-              model_id: str = DEFAULT_MODEL_ID, model_name: str = DEFAULT_MODEL_NAME,\n+              model_id: str | None = None, model_name: str | None = None,\n               guide: str | None = None) -> dict:\n         \"\"\"Admit whole definitions in name order using the actual register envelope.\n \n         Service supplies its metadata. Refused definitions aren't executable; the\n         built-ins are always retained. No command count or character-count estimate.\n         \"\"\"\n+        # Local import (muse-core modification, swarm-erj.76): the Link client pulls\n+        # in the Noise stack (cryptography, websockets), and this package serves the\n+        # device commands without it. run() never touches these names; specs() is\n+        # the registration-envelope check, which belongs to the Link owner.\n+        from musegadget.link_client import (\n+            DEFAULT_MODEL_ID, DEFAULT_MODEL_NAME, DeviceDescription,\n+            MAX_CONTROL_MESSAGE_BYTES, REGISTER_ID_BYTES, encode_message,\n+        )\n+        if model_id is None:\n+            model_id = DEFAULT_MODEL_ID\n+        if model_name is None:\n+            model_name = DEFAULT_MODEL_NAME\n         specs = dict(COMMAND_SPECS)\n         device = DeviceDescription(node_id, display_name, version, specs, model_id, model_name, guide)\n \n"
+  },
+  {
+   "path": "musegadget/config.py",
+   "summary": "Carry the previous file's owner and mode onto the replacement inode in save_json (upstream config.py:131): os.replace swaps inodes, so the rotated pairing was being written by whoever performed the rotation, and the service unit sets no User= and runs as root - which undid the P5b repair on every token rotation (swarm-8msj). chown is best-effort; the mode is masked to 0o600 so a repair can never widen it. Apache-2.0 4(b): this file is modified and says so.",
+   "upstream_sha256": "6c1bebe95a1d1e55e68ab1f43e0652d22a055cc7ace7152ca9f7c9ffaed0c464",
+   "sha256": "a457e03486c42a826645c8ba76a033a002d621c636014d6bd488092199281b64",
+   "patch_sha256": "7a635e6ce9493896e9bc966131a8382a37df4a27f60b23a70b184af2e1cc84ee",
+   "patch": "--- a/musegadget/config.py\n+++ b/musegadget/config.py\n@@ -128,20 +128,55 @@\n     return None\n \n \n+def _stat_or_none(path: Path) -> os.stat_result | None:\n+    \"\"\"The previous file's ownership, or None when there is no previous file.\"\"\"\n+    try:\n+        return os.stat(path)\n+    except OSError:\n+        return None\n+\n+\n+def _carry_over(tmp: str, previous: os.stat_result) -> None:\n+    \"\"\"Give the replacement inode the previous file's owner and mode.\n+\n+    os.replace swaps inodes, so the new file would otherwise be owned by whoever\n+    wrote it. The service unit sets no User= and runs as root, which is how every\n+    token rotation undid the P5b repair (swarm-8msj).\n+\n+    chown only succeeds for a writer that owns the target's uid - the service\n+    does, and so does P5b's repair. When it cannot, the mode is still applied and\n+    the owner stays the writer's: degrading is better than failing the write,\n+    because a rotation that errored would be worse than one owned by root. The\n+    mode is masked to 0o600 so a repair can never widen what it hands on.\n+    \"\"\"\n+    try:\n+        os.chown(tmp, previous.st_uid, previous.st_gid)\n+    except OSError:\n+        pass\n+    os.chmod(tmp, previous.st_mode & 0o600)\n+\n+\n def save_json(name: str, data: dict, directory: Path | None = None) -> None:\n-    \"\"\"Atomically write ``data``, readable only by the owner.\n+    \"\"\"Atomically write the data, readable only by the owner.\n \n     A crash leaves either the old file or the new one, never a partial file.\n+\n+    The replacement carries the previous file's owner and mode (swarm-8msj), so\n+    rotating a token does not hand the file back to whoever performed the\n+    rotation.\n     \"\"\"\n     directory = directory or state_dir()\n     directory.mkdir(mode=0o700, parents=True, exist_ok=True)\n     path = directory / name\n+    previous = _stat_or_none(path)\n     tmp = path.with_suffix(path.suffix + \".tmp\")\n     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\n     with os.fdopen(fd, \"w\", encoding=\"utf-8\") as f:\n         json.dump(data, f, indent=2)\n         f.flush()\n         os.fsync(f.fileno())\n+    if previous is not None:\n+        _carry_over(tmp, previous)\n     os.replace(tmp, path)\n \n \n"
+  }
+ ],
+ "not_copied": {
+  "musegadget/data/musegadget.dinit, musegadget/data/musegadget.openrc, musegadget/data/musegadget.service, musegadget/data/requirements.lock": {
+   "provided_by": "the Muse SDK installer, into /opt/musegadget",
+   "why": "These are the service's own installation material (dinit service description, OpenRC script, systemd unit, pinned dependency lock), not modules muse-core imports. The SDK installer installs the service; this artifact bundles only what its process imports. Measured against upstream at omissions_measured, not at the pinned commit: data/musegadget.dinit arrived in 9ffecf8 (2026-12-02), after 11995aab."
+  }
+ },
+ "cost": {
+  "why": "Bundling musegadget.link_client retires the largest omission this record used to carry, so the price is recorded rather than left to be discovered by whoever next measures an install. The Link client is pure Python; the cost is the Noise stack it imports, which the wheel must now carry because the installed core has no venv and no SDK checkout (swarm-q9vd).",
+  "measured": "2026-12-09",
+  "vendored_python": {
+   "files": 12,
+   "note": "link_client.py, tls.py, muse_api.py, server_hosts.py, streaming.py, identity.py and noise/ (6 files), copied verbatim from the pinned SDK and listed in `copied` above. config.py was already carried and is byte-identical to the SDK's."
+  },
+  "declared_runtime_dependencies": [
+   "cryptography>=3.3.2",
+   "websockets>=15"
+  ],
+  "wheels": [
+   {
+    "distribution": "cryptography",
+    "version_installed": "51.0.1",
+    "wheel_bytes": 4922676,
+    "installed_size": "16 MB",
+    "transitive": [
+     "cffi>=2.0.0 (2.1.1 installed)",
+     "pycparser (3.12 installed)"
+    ]
+   },
+   {
+    "distribution": "websockets",
+    "version_installed": "17.4",
+    "wheel_bytes": 226382,
+    "installed_size": "1.8 MB",
+    "transitive": []
+   }
+  ],
+  "new_transitive_dependencies": {
+   "cffi": "2.1.1 (880 KB) - cryptography's own dependency",
+   "pycparser": "3.12 (556 KB) - cffi's dependency",
+   "typing_extensions": "already installed for pydantic; not new"
+  },
+  "artifact_growth": {
+   "release_tree": "26 MB -> 46 MB (du -sh, whole tree incl. the TUI binary)",
+   "core_lib": "13 MB -> 33 MB (du -sh, the wheel plus its dependencies)",
+   "note": "Measured by building the release tree with muse-tui/cmd/release, installing it into a throwaway prefix, and du -sh on the installed copy against the previously installed one. The ~20 MB difference is cryptography (16 MB) + websockets (1.8 MB) + cffi (880 KB) + pycparser (556 KB); the vendored Link closure adds 684 KB -> 1.1 MB to muse_core itself. These are deliberately NOT the artifact's own byte size: this file is inside the wheel, so a byte count here would describe the previous build."
+  },
+  "verification": "The release gate runs `muse-core --history-check` under the runtime interpreter (muse-tui/internal/coreinstall/verify.go: HistoryCheck). A tree whose core cannot import musegadget.link_client and construct muse_core.history.HistoryReader fails the build, so this bundle cannot regress to the stand-in it replaced."
+ }
 }

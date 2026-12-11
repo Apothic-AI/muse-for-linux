@@ -1,0 +1,10 @@
+{
+  "description": "The pi-rooms identity this process resolves to: the name, how it was resolved, and whether it is registered in the shared store. Read-only - it claims no pin.",
+  "exec": [
+    "__BIN__/rooms.py",
+    "whoami"
+  ],
+  "required": {},
+  "optional": {},
+  "timeout_ms": 30000
+}

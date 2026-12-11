@@ -1,0 +1,19 @@
+{
+  "description": "Post into a pi-rooms room you are a member of.",
+  "exec": [
+    "__BIN__/rooms.py",
+    "post"
+  ],
+  "required": {
+    "room": {
+      "type": "string",
+      "description": "Room name."
+    },
+    "body": {
+      "type": "string",
+      "description": "Message body."
+    }
+  },
+  "optional": {},
+  "timeout_ms": 30000
+}

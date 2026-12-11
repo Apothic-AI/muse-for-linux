@@ -1,0 +1,19 @@
+{
+  "description": "Send a direct message through pi-rooms. Recipients are comma-separated. The store, not this tool, owns the format.",
+  "exec": [
+    "__BIN__/rooms.py",
+    "dm"
+  ],
+  "required": {
+    "to": {
+      "type": "string",
+      "description": "Recipient agent name, or several comma-separated."
+    },
+    "body": {
+      "type": "string",
+      "description": "Message body."
+    }
+  },
+  "optional": {},
+  "timeout_ms": 30000
+}

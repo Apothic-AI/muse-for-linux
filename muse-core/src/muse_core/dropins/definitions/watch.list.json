@@ -1,0 +1,9 @@
+{
+  "description": "Every watcher with its own state and whether it would fire now. Firing is not performed by this call, so a report can be taken without consuming the condition. A condition whose probe cannot answer says unmeasurable and names what is missing.",
+  "exec": ["__BIN__/watchers.py", "list"],
+  "required": {},
+  "optional": {
+    "state_dir": { "type": "string", "description": "Directory holding watchers.json. Default MUSE_WATCH_STATE or the user state root." }
+  },
+  "timeout_ms": 30000
+}

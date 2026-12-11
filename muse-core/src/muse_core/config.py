@@ -9,6 +9,8 @@ The app (the TUI) passes everything explicitly, so the user sets nothing:
     --endpoint PATH          the musegadget service socket
     --version                name, semver and protocol on one line, exit 0
     --history-check          can this build read chat history? exit 0/1
+    --dropin-status          what the drop-in agent tools need here? exit 0
+    --install-dropins        place the drop-in agent tools, then report
 
 Absence of ``--transport`` means **real**, never mock: a user must never be
 quietly handed a mock conversation because a flag was forgotten. Mock is
@@ -106,6 +108,13 @@ class Config:
     #: can run here and exit, instead of starting the server. The release gate
     #: runs this under the runtime interpreter (swarm-q9vd).
     history_check: bool = False
+    #: "--dropin-status": report what the installed drop-in agent tools need,
+    #: without writing (swarm-e4cl). A drift check must not repair anything, so
+    #: it is its own question rather than an install with a flag.
+    dropin_status: bool = False
+    #: "--install-dropins": place the drop-in definitions and executables into
+    #: the SDK's commands directory and report (swarm-e4cl).
+    install_dropins: bool = False
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -132,6 +141,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--history-check", action="store_true",
         help="report whether the deterministic chat-history read can run here, "
              "then exit 0 (readable) or 1 (not)")
+    parser.add_argument(
+        "--dropin-status", action="store_true",
+        help="report what the installed drop-in agent tools need here, "
+             "then exit 0")
+    parser.add_argument(
+        "--install-dropins", action="store_true",
+        help="place the drop-in agent tools in the commands directory, "
+             "then print their report")
     parser.add_argument(
         "--version", action="version",
         version=f"muse-core {__version__} protocol {CORE_PROTOCOL}",
@@ -163,4 +180,6 @@ def from_argv(argv: Sequence[str] | None = None) -> Config:
         endpoint=(args.endpoint or _path(deprecated(ENDPOINT_ENV))
                   or DEFAULT_ENDPOINT),
         history_check=bool(args.history_check),
+        dropin_status=bool(args.dropin_status),
+        install_dropins=bool(args.install_dropins),
     )

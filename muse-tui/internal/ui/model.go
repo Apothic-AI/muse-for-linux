@@ -167,9 +167,23 @@ type Model struct {
 	// repeated tool_call_update does not draw the same card twice.
 	artifactSeen map[string]bool
 	queued       []string
-	permission   *permissionCard
-	question     *questionCard
-	commands     []acp.Command
+
+	// piRoomsCancel stops the pi-rooms stream the session owns (swarm-lf4g).
+	// Held so a session can END the stream rather than outlive it.
+	piRoomsCancel func()
+
+	// piRoomsStart, when set, opens the session's pi-rooms stream once a session is
+	// live. Nil means NO stream: the session does not invent one, and the absence is
+	// not reported as a failure.
+	piRoomsStart func() (streamSource, func(), error)
+
+	// piRoomsWhy records which route answered, or what was missing. It is kept even
+	// on success, because "no stream" and "a stream nobody looked for" would otherwise
+	// read the same from outside.
+	piRoomsWhy string
+	permission *permissionCard
+	question   *questionCard
+	commands   []acp.Command
 
 	// permissionTimeout is how long an approval card waits for an answer before
 	// it cancels the request itself. now is the clock, injectable so a test can
@@ -426,6 +440,17 @@ func New(client *acp.Client, start Start) Model {
 		permissionTimeout: defaultPermissionTimeout, now: time.Now,
 	}
 	m.styles = stylesForTokens(m.tokens())
+
+	// The session owns its pi-rooms stream (open decision 3, recorded in
+	// docs/design/pi-rooms-bridge.md), so it is the session that opens it. A failed
+	// lookup is recorded HERE, at construction, rather than left to surface later by
+	// someone trying to start one.
+	if factory, why := piRoomsStreamFactory(); factory != nil {
+		m.piRoomsStart = factory
+		m.piRoomsWhy = why
+	} else {
+		m.piRoomsWhy = why
+	}
 	if client != nil {
 		m.answerRequest = client.RespondPermission
 		m.cancelTurn = func() error { return client.Cancel(start.SessionID) }
@@ -1020,6 +1045,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			start.Notes = append(append([]string{}, start.Notes...), out.Notes...)
 			m.sessionID = out.SessionID
 			m.err = ""
+			// A session that is now live owns its stream. startPiRooms states its own
+			// failure, so this discards the error rather than reporting it twice.
+			m.maybeStartPiRooms()
 			if out.Resumed {
 				m.sessionRecorded = true
 			} else {
@@ -1168,6 +1196,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.motion = m.motion.Settled()
 			m.render()
 		}
+		return m, nil
+	case deliveredPromptMsg:
+		// A prompt that arrived from pi-rooms — a watcher firing, or a new DM
+		// or post. It takes the same door a message typed while working takes,
+		// so a delivered prompt is queued and never dropped, and it cannot run
+		// ahead of a turn already in flight.
+		m.deliverFromPiRooms(msg.From, msg.Text)
 		return m, nil
 	case errMsg:
 		// A supervised launch reports an exit through the supervision sentence,

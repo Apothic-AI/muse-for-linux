@@ -42,6 +42,9 @@ where = ["src"]
 # setuptools ships a package's .py files by default and would drop both of these
 # from the wheel, which is exactly the attribution failure bundling must avoid.
 [tool.setuptools.package-data]
+# The drop-in tools are data too: the JSON definitions and the installed
+# executables only exist on a machine if the wheel carries them.
+"muse_core.dropins" = ["definitions/*.json"]
 "muse_core._vendor" = ["PROVENANCE.json"]
 "muse_core._vendor.musegadget" = ["LICENSE", "data/*.md"]
 

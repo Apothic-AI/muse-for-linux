@@ -286,20 +286,25 @@ def test_the_vendored_executor_is_the_recorded_patch_and_nothing_else():
     """
     record = provenance()
     modified = {entry["path"]: entry for entry in record["modifications"]}
-    assert set(modified) == {"musegadget/executor.py"}, sorted(modified)
+    assert set(modified) == {"musegadget/config.py", "musegadget/executor.py"}, sorted(modified)
+
+    # Every modified file is checked the same way: the recorded digests must
+    # describe the bytes that ship, and reversing the patch must land back on
+    # the upstream file.
+    for path in sorted(modified):
+        entry = modified[path]
+        shipped = (VENDORED / entry["path"]).read_bytes()
+        assert hashlib.sha256(shipped).hexdigest() == entry["sha256"], path
+
+        patch = sdk_seam.Patch(path=entry["path"],
+                               upstream_sha256=entry["upstream_sha256"],
+                               sha256=entry["sha256"], summary=entry["summary"],
+                               text=entry["patch"])
+        assert patch.patch_sha256 == entry["patch_sha256"], "the recorded diff drifted: " + path
+        restored = sdk_seam.reverse_apply(shipped, patch.text)
+        assert hashlib.sha256(restored).hexdigest() == entry["upstream_sha256"], path
 
     entry = modified["musegadget/executor.py"]
-    shipped = (VENDORED / entry["path"]).read_bytes()
-    assert hashlib.sha256(shipped).hexdigest() == entry["sha256"]
-
-    patch = sdk_seam.Patch(path=entry["path"],
-                           upstream_sha256=entry["upstream_sha256"],
-                           sha256=entry["sha256"], summary=entry["summary"],
-                           text=entry["patch"])
-    assert patch.patch_sha256 == entry["patch_sha256"], "the recorded diff drifted"
-    restored = sdk_seam.reverse_apply(shipped, patch.text)
-    assert hashlib.sha256(restored).hexdigest() == entry["upstream_sha256"]
-
     # The documented change is the one import moved into the one function that
     # uses it - not a general licence to edit the file.
     assert "-from musegadget.link_client import (" in entry["patch"]

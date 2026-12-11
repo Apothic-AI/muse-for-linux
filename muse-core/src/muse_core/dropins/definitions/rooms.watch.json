@@ -1,0 +1,36 @@
+{
+  "description": "Watch pi-rooms for new events. INBOX is the wake path: --claim makes delivery durable by moving each message into read/, so the same message cannot fire twice. ROOM takes 'since' (exclusive) and keeps a cursor. Output is one JSON object per line. A quiet poll exits 3 and is reported as empty, not as an outage.",
+  "exec": [
+    "__BIN__/rooms.py",
+    "watch"
+  ],
+  "required": {
+    "target": {
+      "type": "string",
+      "description": "'room' or 'inbox'. Default 'inbox'."
+    }
+  },
+  "optional": {
+    "name": {
+      "type": "string",
+      "description": "Inbox name, required when target is 'inbox'. An inbox has no sequence number."
+    },
+    "room": {
+      "type": "string",
+      "description": "Room name, required when target is 'room'."
+    },
+    "since": {
+      "type": "integer",
+      "description": "Return posts with seq greater than this, exclusive. Room only; the store refuses it on an inbox."
+    },
+    "claim": {
+      "type": "boolean",
+      "description": "Inbox only: move each delivered message to read/ so delivery is recorded rather than reported. Default true."
+    },
+    "once": {
+      "type": "boolean",
+      "description": "Poll once and exit instead of holding the stream open. Default false."
+    }
+  },
+  "timeout_ms": 30000
+}
