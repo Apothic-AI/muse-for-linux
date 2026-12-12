@@ -52,8 +52,13 @@ The unblock technique, unchanged (swarm-jlu phase 1):
    tree, one path per space (`/s/<slug>/...`), and refuses to serve a file whose
    hash disagrees with the manifest — the check is on the request, not only at
    snapshot time;
-2. opening a space asks herdr to split a pane and runs `pixel` in it on the
-   space's URL;
+2. opening a space asks herdr to split a pane and runs pixel in it through
+   unblock's entry app — `node <pixel> <plugin>/pixel-app.cjs -- <url>`, with
+   `UNBLOCK_PIXEL_MODULE` when the binary lives outside the plugin root and
+   the caller's `DISPLAY`/`WAYLAND_DISPLAY` forwarded. A bare `pixel <url>`
+   can never work: pixel's bin path-resolves its first argument as an entry
+   app and rejects a URL before Electron starts. A pixel whose app entry is
+   not beside it, or with no node to run it, falls back to the URL and says why;
 3. `pixel` is **optional and never installed by this app**, resolved in unblock's
    order: `$MUSE_PIXEL`, `pixel` on `PATH`, the unblock plugin's
    `node_modules/.bin/pixel`, then absent. Absent is not an error: the TUI prints
@@ -65,10 +70,17 @@ The unblock technique, unchanged (swarm-jlu phase 1):
    the only teardown this side has.
 
 A half-block (`cells`) render is never acceptable as "the space". Opening sets
-`UNBLOCK_PIXEL_REPORT` (unblock's own switch), reads pixel's report, and a pane
-that reports a degraded renderer is **closed** and the URL kept. An absent
-report is not treated as degradation: claiming a failure the instrument did not
-see is the same defect as claiming success it did not see.
+`UNBLOCK_PIXEL_REPORT` (unblock's own switch) and then verifies the pane with
+positive evidence only: the app's own report line (`[unblock] info`/`page`/`key`
+or a `renderer` field), pixel as the pane's foreground process, or a crash
+marker. A pane that reports a degraded renderer, or shows a crash marker, is
+**closed** and the URL kept; a pane with no evidence either way is left alone
+and the note says rendering was not confirmed. An absent report is not treated
+as degradation: claiming a failure the instrument did not see is the same
+defect as claiming success it did not see. The host tracks the last pane it
+opened, closes the previous one when a new space opens, and closes the last
+one at shutdown — teardown stays by pane id (`Opener.Close`), never by
+signalling a pixel process by name.
 
 When no pane can be split (no herdr, or no pane id in the environment) the note
 gives the URL and names where pixel was found, so the fallback is actionable
@@ -76,14 +88,21 @@ rather than a shrug.
 
 ## Feed, ideas, goals, library
 
-Muse's read legs for these are deferred, so the first sync carries no
-`feed.json` and the manifest's `surfaces.feed` is `null`. The TUI states that in
-those words — "not synced yet" plus what would make it appear — and draws no
-rows. An empty panel that looks like a feed with no items would be the drawn
+Muse's read legs for these are deferred, so the sync carries no `feed.json`.
+The manifest's `surfaces.feed` state is measured, not assumed: earlier syncs
+wrote an explicit `null`, and the current sync (2026-12-12) omits the key
+entirely. `Snapshot.FeedPresent` keeps the two apart and the panel names which
+one it saw (`surfaces.feed is null` vs `surfaces has no feed key`); both draw
+`not synced yet` and no rows. An empty panel that looks like a feed with no items would be the drawn
 version of a fabricated surface, which the panels' existing rule forbids.
 
-If `feed.json` appears, the panel renders its items; a `feed.json` whose hash
-disagrees with the manifest renders nothing new and says so.
+If `feed.json` appears, the panel renders its items (`title`/`body`/`summary`/
+`created_at` and kin); a `feed.json` whose hash disagrees with the manifest
+renders nothing new and says so. A verified `feed.json` in a shape this build
+does not know is reported as verified-but-unshaped — the manifest's count is
+shown and no rows are invented, because the item shape is not in the contract:
+only the count and sha256 are. That missing item shape is the feed contract
+gap named on the bead for Muse.
 
 ## Sync age
 
@@ -129,7 +148,7 @@ prose:
 | contract | shipped (2026-12-09) |
 |---|---|
 | `surfaces.spaces[] = {slug, title, updated_at, sha256, bytes}` | per-file hashes nested: `files: {"index.html": {bytes, sha256}, …}`; also carries `kind` (null today) and a `files` object |
-| `surfaces.feed = {count, sha256}` | `null` |
+| `surfaces.feed = {count, sha256}` | key absent in the 2026-12-12 sync (`null` in the 2026-12-09 sync); no `feed.json` either way |
 | `manifest.dump = {routine_run_id, token_cost_estimate}` | absent — the read leg is a script, so there is no routine and no token cost |
 
 The reader accepts the shipped shape and treats the missing pieces as absent
