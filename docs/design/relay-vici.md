@@ -17,7 +17,7 @@ that is a normal state rather than an error.
   spaces/<slug>/index.html
   spaces/<slug>/space.json
   spaces/<slug>/icon.webp
-  feed.json                <- carried only once Muse's feed read leg exists
+  feed.json                <- Muse's feed dump (verified against surfaces.feed)
 ```
 
 `<state>` is the app's resolved XDG state root (`~/.local/state/muse-for-linux`
@@ -88,21 +88,32 @@ rather than a shrug.
 
 ## Feed, ideas, goals, library
 
-Muse's read legs for these are deferred, so the sync carries no `feed.json`.
-The manifest's `surfaces.feed` state is measured, not assumed: earlier syncs
-wrote an explicit `null`, and the current sync (2026-12-12) omits the key
-entirely. `Snapshot.FeedPresent` keeps the two apart and the panel names which
-one it saw (`surfaces.feed is null` vs `surfaces has no feed key`); both draw
-`not synced yet` and no rows. An empty panel that looks like a feed with no items would be the drawn
-version of a fabricated surface, which the panels' existing rule forbids.
+Ideas, goals and library still have no read leg, so their panels keep the
+honest gap sentences. The feed read leg landed on 2026-12-12 (swarm-2bom6):
+Muse's agent dump writes `feed.json` beside the spaces, and the manifest
+carries `surfaces.feed = {count, sha256}` for it. The shipped document is
+{`generated_at`, `days[]`}; each day is {date, label, units[]} and each unit
+carries exactly attachment, body_md, category, kicker, position, stats, title,
+unit_id and why_shown. The panel renders the newest three days, newest day
+first, units in position order, with the day heading (date — label), then per
+unit the kicker/category line, the title, the body_md text, a labelled
+why_shown line, and stats as label: value pairs when the writer recorded any.
+An attachment badge is drawn only when attachment is a non-empty string;
+null or empty draws none and no badge is ever invented. Stats that are absent
+or empty are omitted, never fabricated.
 
-If `feed.json` appears, the panel renders its items (`title`/`body`/`summary`/
-`created_at` and kin); a `feed.json` whose hash disagrees with the manifest
-renders nothing new and says so. A verified `feed.json` in a shape this build
-does not know is reported as verified-but-unshaped — the manifest's count is
-shown and no rows are invented, because the item shape is not in the contract:
-only the count and sha256 are. That missing item shape is the feed contract
-gap named on the bead for Muse.
+The manifest stays the commit point for the feed exactly as for spaces: the
+feed entry must carry a sha256, and feed.json is rendered only when its bytes
+hash to that value. A hash mismatch, a missing feed.json, or a feed entry with
+no sha256 renders nothing new and the panel says which of those it saw. The
+absent-key form is canonical not-synced: a manifest with no `surfaces.feed`
+key at all draws `not synced yet` with the `has no feed key` sentence and no rows;
+an explicit null (the 2026-12-09 sync) draws the same heading with its own
+`surfaces.feed is null` sentence. `Snapshot.FeedPresent` keeps the two apart. A
+verified `feed.json` in a shape this build does not know is still reported as
+verified-but-unshaped — the manifest's count is shown and no rows are invented.
+The older generic array/`items` shapes are still accepted for the same reason
+they were before: a verified document is rendered as written, never reshaped.
 
 ## Sync age
 
@@ -148,7 +159,7 @@ prose:
 | contract | shipped (2026-12-09) |
 |---|---|
 | `surfaces.spaces[] = {slug, title, updated_at, sha256, bytes}` | per-file hashes nested: `files: {"index.html": {bytes, sha256}, …}`; also carries `kind` (null today) and a `files` object |
-| `surfaces.feed = {count, sha256}` | key absent in the 2026-12-12 sync (`null` in the 2026-12-09 sync); no `feed.json` either way |
+| `surfaces.feed = {count, sha256}` | present in the 2026-12-12 feed sync (`{count: 7, sha256}`); key absent in the immediately preceding sync, `null` in the 2026-12-09 sync; `feed.json` is the `{generated_at, days[]}` document described above |
 | `manifest.dump = {routine_run_id, token_cost_estimate}` | absent — the read leg is a script, so there is no routine and no token cost |
 
 The reader accepts the shipped shape and treats the missing pieces as absent
