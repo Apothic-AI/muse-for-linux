@@ -26,8 +26,9 @@ import muse_core.service_link as service_link_module
 from muse_core.link import (LinkCancelled, LinkError, LinkNotPaired,
                             LinkUnavailable, MockLinkTransport,
                             RealLinkTransport, make_transport)
-from muse_core.service_link import (MAX_WAIT_S, GAPS_NOTE, HISTORY_NOTE,
-                                    VOICE_GAP, ServiceLinkTransport)
+from muse_core.service_link import (CALL_GAP, MAX_WAIT_S, GAPS_NOTE,
+                                    HISTORY_NOTE, VOICE_GAP,
+                                    ServiceLinkTransport)
 
 
 async def respond(writer, payload: dict) -> None:
@@ -401,6 +402,22 @@ async def test_voice_is_a_sentence_not_an_acp_error(service):
 
     assert answer == {"ok": False, "unsupported": True, "sentence": VOICE_GAP}
     assert "voice notes need the direct Link" in answer["sentence"]
+
+async def test_voice_call_methods_answer_the_socket_gap(service):
+    """Live calls need the direct Link; the socket answers CALL_GAP."""
+    link = ServiceLinkTransport(service.path)
+
+    start = await link.voice_call_start("chat-20")
+    assert start["ok"] is False and start["unsupported"] is True
+    assert start["sentence"] == CALL_GAP and start["state"] == "idle"
+    assert (await link.voice_call_mute(True))["sentence"] == CALL_GAP
+    assert (await link.voice_call_devices())["sentence"] == CALL_GAP
+    state = await link.voice_call_state()
+    assert state["ok"] is True and state["state"] == "idle"
+    assert state["active"] is False and state["sentence"] == CALL_GAP
+    end = await link.voice_call_end()
+    assert end["ok"] is True and end["state"] == "idle"
+    assert end["active"] is False
 
 
 async def test_the_gaps_are_named_in_status(service):

@@ -62,6 +62,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(f"history: {'readable' if ok else 'unavailable'} {detail}",
               flush=True)
         raise SystemExit(0 if ok else 1)
+    if cfg.voice_check:
+        # Same gate shape as --history-check: answered by the shipped entry
+        # point, under the interpreter this build runs with (swarm-rcmc.1).
+        # No pairing file is read and no device is opened.
+        if cfg.sdk_src is not None:
+            sdk.reload(cfg.sdk_src)
+        from .voice import capability
+        ok, detail = capability()
+        print(f"voice: {'available' if ok else 'unavailable'} {detail}",
+              flush=True)
+        raise SystemExit(0 if ok else 1)
     if cfg.dropin_status:
         # The drift question, answered by the shipped entry point and under the
         # interpreter this build actually runs with (swarm-e4cl). It writes

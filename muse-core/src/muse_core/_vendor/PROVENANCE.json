@@ -60,6 +60,18 @@
    "sha256": "a313651b9438de53ad6c9b49852320d7d11a9e152d80df8eb6c00c2ac025af14"
   },
   {
+   "path": "musegadget/voice_call.py",
+   "sha256": "c0930b881227a4bb210edb8f0f76c7c110bdbb1c36c7ee85ede9b22a70c773cb"
+  },
+  {
+   "path": "musegadget/voice_audio.py",
+   "sha256": "11ed7b8c21f40b9d28f62830f185837454257929b8d98a7f7e50c4c93db0a9f6"
+  },
+  {
+   "path": "musegadget/voice_gate.py",
+   "sha256": "886860a765ab2e9f0962760ad1ce25de2def64010b16fa99006f899d794d1390"
+  },
+  {
    "path": "musegadget/identity.py",
    "sha256": "7e79ee15ba31728d77b654ff2125ff4d789dd46fc98a3d51e6f036e23c51907c"
   },

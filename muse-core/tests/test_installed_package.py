@@ -120,6 +120,9 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
                  "muse_core/_vendor/musegadget/reaper.py",
                  "muse_core/_vendor/musegadget/config.py",
                  "muse_core/_vendor/musegadget/link_client.py",
+                 "muse_core/_vendor/musegadget/voice_call.py",
+                 "muse_core/_vendor/musegadget/voice_audio.py",
+                 "muse_core/_vendor/musegadget/voice_gate.py",
                  "muse_core/_vendor/musegadget/tls.py",
                  "muse_core/_vendor/musegadget/noise/noise_xx.py",
                  "muse_core/_vendor/musegadget/data/guide.md",
@@ -134,7 +137,7 @@ def test_the_artifact_installs_and_runs_from_the_wheel(tmp_path):
     declared = {re.match(r"[A-Za-z0-9._-]+", dependency).group(0).lower()
                 for dependency in manifest["dependencies"]}
     assert declared == {"agent-client-protocol", "pydantic", "cryptography",
-                        "websockets"}, manifest["dependencies"]
+                        "websockets", "sounddevice"}, manifest["dependencies"]
 
     # 3. A throwaway venv, and the wheel installed into it with real deps.
     venv = tmp_path / "venv"

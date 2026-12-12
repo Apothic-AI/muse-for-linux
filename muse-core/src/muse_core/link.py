@@ -201,6 +201,41 @@ class LinkTransport:
         """Post a WAV voice note (``voice`` primitive, <= 2 MiB)."""
         raise NotImplementedError
 
+    # -- live voice calls (swarm-rcmc.1) ----------------------------------
+    # The defaults answer unsupported, the same shape as the service socket
+    # voice-note gap: a gap is a sentence, never an exception a client must
+    # decode. Transports that can carry a call delegate to a VoiceCallDriver
+    # (see muse_core.voice); the agent attaches its own driver so call events
+    # reach the client as session updates.
+
+    def attach_voice_driver(self, driver) -> None:
+        # Attach the call driver notifications should flow through.
+        self._voice_driver = driver
+
+    async def voice_call_start(self, session_id: str | None = None) -> dict:
+        return {"ok": False, "unsupported": True,
+                "sentence": "voice calls are not available on this transport",
+                "transport": self.kind}
+
+    async def voice_call_end(self, reason: str = "local_stop") -> dict:
+        return {"ok": False, "unsupported": True,
+                "sentence": "voice calls are not available on this transport",
+                "transport": self.kind}
+
+    async def voice_call_mute(self, muted: bool = True) -> dict:
+        return {"ok": False, "unsupported": True,
+                "sentence": "voice calls are not available on this transport",
+                "transport": self.kind}
+
+    async def voice_call_devices(self) -> dict:
+        return {"ok": False, "unsupported": True,
+                "sentence": "voice calls are not available on this transport",
+                "transport": self.kind}
+
+    async def voice_call_state(self) -> dict:
+        return {"ok": True, "transport": self.kind, "state": "idle",
+                "active": False}
+
     async def status(self) -> LinkStatus:
         raise NotImplementedError
 
@@ -312,6 +347,8 @@ class MockLinkTransport(LinkTransport):
         self._lock = asyncio.Lock()
         self._script: dict[str | None, list[MockAsk]] = {}
         self._store = MockChatStore(state_dir)
+        self._voice_driver = None
+        self.voice_events: list[dict] = []
 
     @property
     def state_dir(self) -> "os.PathLike[str]":
@@ -468,6 +505,28 @@ class MockLinkTransport(LinkTransport):
             self._persist(session)
         return {"ok": True, "session_id": session_id, "reply": reply,
                 "transport": "mock"}
+
+    def _own_voice_driver(self):
+        if self._voice_driver is None:
+            from .voice import VoiceCallDriver
+            self._voice_driver = VoiceCallDriver(
+                transport_kind="mock", on_event=self.voice_events.append)
+        return self._voice_driver
+
+    async def voice_call_start(self, session_id: str | None = None) -> dict:
+        return await self._own_voice_driver().start(session_id)
+
+    async def voice_call_end(self, reason: str = "local_stop") -> dict:
+        return await self._own_voice_driver().end(reason)
+
+    async def voice_call_mute(self, muted: bool = True) -> dict:
+        return await self._own_voice_driver().set_muted(muted)
+
+    async def voice_call_devices(self) -> dict:
+        return self._own_voice_driver().devices()
+
+    async def voice_call_state(self) -> dict:
+        return self._own_voice_driver().state()
 
     async def status(self) -> LinkStatus:
         return LinkStatus(transport="mock", paired=False,
@@ -733,6 +792,8 @@ class RealLinkTransport(LinkTransport):
         # The deterministic read opens its OWN unregistered Link session; it
         # never rides this transport's registered one (swarm-okq9).
         self._history_reader = HistoryReader()
+        self._voice_driver = None
+        self.voice_events: list[dict] = []
         self._started = False
 
     # -- lifecycle ------------------------------------------------------
@@ -1064,6 +1125,28 @@ class RealLinkTransport(LinkTransport):
         result = await session.send_voice(raw, session_id=session_id, message=message)
         return {"ok": True, "session_id": session_id,
                 "transport": "real", "result": result}
+
+    def _own_voice_driver(self):
+        if self._voice_driver is None:
+            from .voice import VoiceCallDriver
+            self._voice_driver = VoiceCallDriver(
+                transport_kind="real", on_event=self.voice_events.append)
+        return self._voice_driver
+
+    async def voice_call_start(self, session_id: str | None = None) -> dict:
+        return await self._own_voice_driver().start(session_id)
+
+    async def voice_call_end(self, reason: str = "local_stop") -> dict:
+        return await self._own_voice_driver().end(reason)
+
+    async def voice_call_mute(self, muted: bool = True) -> dict:
+        return await self._own_voice_driver().set_muted(muted)
+
+    async def voice_call_devices(self) -> dict:
+        return self._own_voice_driver().devices()
+
+    async def voice_call_state(self) -> dict:
+        return self._own_voice_driver().state()
 
     async def status(self) -> LinkStatus:
         paired = False

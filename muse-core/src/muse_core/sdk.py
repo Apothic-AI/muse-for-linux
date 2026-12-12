@@ -93,9 +93,10 @@ MODULE_NAMES = {
     "executor": "musegadget.executor",
     "fileops": "musegadget.fileops",
     "description": "musegadget.link_client",
+    "voice": "musegadget.voice_call",
 }
 
-PART_NAMES = ("executor", "fileops", "description")
+PART_NAMES = ("executor", "fileops", "description", "voice")
 
 
 
@@ -284,7 +285,7 @@ def bundle_problems() -> list[str]:
 #: ``stand-in`` with :data:`BUNDLE_REASONS` rather than discovered as an import
 #: failure, because "we chose not to ship it" and "your machine is missing it"
 #: are different facts and a user acts differently on each.
-BUNDLED_PARTS = ("executor", "fileops", "description")
+BUNDLED_PARTS = ("executor", "fileops", "description", "voice")
 
 #: Every part is bundled now, so there is no "this artifact chose not to ship
 #: it" reason left to report. Kept as a named value because :func:`load` reads
@@ -624,12 +625,15 @@ class Sdk:
     executor: Part
     fileops: Part
     description: Part
+    voice: Part = None  # type: ignore[assignment]
     source: str = ""
     _executor_instance: Any = field(default=None, init=False, repr=False,
                                     compare=False)
 
     def parts(self) -> tuple[Part, ...]:
-        return (self.executor, self.fileops, self.description)
+        return tuple(part for part in
+                     (self.executor, self.fileops, self.description, self.voice)
+                     if part is not None)
 
     def part(self, name: str) -> Part:
         for part in self.parts():
@@ -719,6 +723,7 @@ def load(src: str | None = None) -> Sdk:
     return Sdk(executor=resolved["executor"],
                fileops=resolved["fileops"],
                description=resolved["description"],
+               voice=resolved["voice"],
                source=src)
 
 

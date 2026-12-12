@@ -56,7 +56,8 @@ SDK_WHEELS = ("musegadget", "cryptography", "websockets")
 
 #: The wheels this package declares, with the SDK floor each must keep.
 DECLARED_SDK_WHEELS = {"cryptography": "cryptography>=3.3.2",
-                       "websockets": "websockets>=15"}
+                       "websockets": "websockets>=15",
+                       "sounddevice": "sounddevice>=0.5,<1"}
 
 
 def requirements() -> list[str]:

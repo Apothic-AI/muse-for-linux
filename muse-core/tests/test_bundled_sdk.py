@@ -149,9 +149,11 @@ def test_the_bundle_carries_exactly_the_files_provenance_names():
 
 
 #: The only third-party distributions the bundle may import: the Noise stack
-#: the Link client needs. It is a closed set on purpose - the guard below is
-#: unchanged in strength, only in subject (swarm-q9vd).
-BUNDLE_THIRD_PARTY = {"cryptography", "websockets"}
+#: the Link client needs, plus sounddevice, which the vendored voice_audio
+#: adapter imports lazily inside LiveAudio only (swarm-rcmc.1). It is a
+#: closed set on purpose - the guard below is unchanged in strength, only
+#: in subject (swarm-q9vd, swarm-rcmc.1).
+BUNDLE_THIRD_PARTY = {"cryptography", "websockets", "sounddevice"}
 
 #: pyproject.toml's declared runtime requirements, read rather than imported.
 PYPROJECT = pathlib.Path(__file__).resolve().parents[1] / "pyproject.toml"
@@ -164,7 +166,7 @@ def declared_requirement_names() -> set[str]:
 
 
 def test_the_bundled_subset_imports_only_stdlib_and_the_declared_noise_stack():
-    """The subset may import exactly the Noise stack the wheel declares.
+    """The subset may import exactly the declared third-party stack.
 
     Before swarm-q9vd this asserted "nothing but the standard library", and it
     was true only because musegadget.link_client was not bundled at all. The
@@ -203,7 +205,7 @@ def test_the_bundled_subset_imports_only_stdlib_and_the_declared_noise_stack():
 def _probe_script() -> str:
     return "\n".join([
         "import sys",
-        "BLOCKED = {'cryptography', 'websockets'}",
+        "BLOCKED = {'cryptography', 'websockets', 'sounddevice'}",
         "",
         "class Block:",
         "    def find_spec(self, name, path=None, target=None):",
@@ -221,6 +223,8 @@ def _probe_script() -> str:
         "print('fileops_file=' + sys.modules['musegadget.fileops'].__file__)",
         "print('executor_file=' + sys.modules['musegadget.executor'].__file__)",
         "print('link_client=' + str('musegadget.link_client' in sys.modules))",
+        "print('voice_audio=' + str('musegadget.voice_audio' in sys.modules))",
+        "print('sounddevice_loaded=' + str('sounddevice' in sys.modules))",
         "print('blocked=' + ','.join(sorted(",
         "    name for name in sys.modules",
         "    if name.split('.')[0] in BLOCKED)))",
@@ -251,6 +255,8 @@ def test_importing_muse_core_imports_no_crypto_stack(tmp_path):
     assert report["executor"] == sdk_seam.REAL
     assert report["blocked"] == "", report["blocked"]
     assert report["link_client"] == "False", report["link_client"]
+    assert report["voice_audio"] == "False", report["voice_audio"]
+    assert report["sounddevice_loaded"] == "False", report["sounddevice_loaded"]
     assert str(VENDORED) in report["fileops_file"], report["fileops_file"]
     assert str(VENDORED) in report["executor_file"], report["executor_file"]
 
@@ -420,6 +426,8 @@ def test_a_full_sdk_on_path_is_not_shadowed_by_the_bundle(tmp_path, monkeypatch,
         "class DeviceDescription:" + chr(10) + "    VERSION = '7.7.7'"
         + chr(10), encoding="utf-8")
     (package / "fileops.py").write_text("VERSION = '7.7.7'" + chr(10),
+                                        encoding="utf-8")
+    (package / "voice_call.py").write_text("VERSION = '7.7.7'" + chr(10),
                                         encoding="utf-8")
 
     saved_active = sdk_seam.ACTIVE

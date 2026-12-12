@@ -53,6 +53,7 @@ from .identity import GUIDE
 from .link import (LinkCancelled, LinkError, LinkNotPaired,
                    LinkTransport, make_transport)
 from .version import CORE_PROTOCOL, __version__
+from .voice import VoiceCallDriver
 
 # Process start, for core/ping's uptime. Module import happens once, when the
 # interpreter starts, so this is how long this core process has been alive.
@@ -78,6 +79,15 @@ class MuseAgent(Agent):
         # banner from the measured source instead of guessing (swarm-okq9).
         self._history_reports: dict[str, HistoryReport] = {}
         self._started = False
+        # One voice-call driver for the process (swarm-rcmc.1). Created
+        # without touching the transport: a ping must never start, send or
+        # subscribe, and constructing the driver opens no device.
+        self._voice_driver = VoiceCallDriver(
+            transport_kind=self._transport,
+            on_event=self._on_voice_event)
+        attach = getattr(self._link, "attach_voice_driver", None)
+        if callable(attach):
+            attach(self._voice_driver)
 
     # -- connection -------------------------------------------------------
     def on_connect(self, conn: Client) -> None:
@@ -109,6 +119,9 @@ class MuseAgent(Agent):
 
     async def new_session(self, cwd: str, mcp_servers: list | None = None,
                           **kwargs: Any) -> NewSessionResponse:
+        # Transcripts belong to a session: minting a new one ends any
+        # active call first (design section 10), never moves it across.
+        await self._voice_driver.end("new_session")
         # Minting a fresh UUID chat is spawning a session. Recording the mint is
         # what makes session/load possible at all: a transport that can keep a
         # chat (mock) stores it now, so exists() answers True after a restart
@@ -123,6 +136,8 @@ class MuseAgent(Agent):
     async def load_session(self, cwd: str, session_id: str,
                            mcp_servers: list | None = None,
                            **kwargs: Any) -> LoadSessionResponse:
+        # Resuming a chat ends any active call first (design section 10).
+        await self._voice_driver.end("load_session")
         await self._ensure_link()
         if not await self._link.exists(session_id):
             # A saved id that Muse no longer has is a REQUEST the client can act
@@ -273,7 +288,11 @@ class MuseAgent(Agent):
         missing = [p for p in spec["params"] if p not in params]
         if missing:
             raise ValueError(f"{method}: missing params: {', '.join(missing)}")
-        handler = getattr(self, "_ext_" + method.split("/")[-1], None)
+        if method.startswith("ai.apothic/muse/link/voice-call/"):
+            handler = getattr(
+                self, "_ext_voice_call_" + method.rsplit("/", 1)[-1], None)
+        else:
+            handler = getattr(self, "_ext_" + method.split("/")[-1], None)
         if handler is None:
             raise ValueError(f"{method}: not implemented")
         return await handler(params)
@@ -310,7 +329,7 @@ class MuseAgent(Agent):
         socket op carries a feed, an idea, a goal, the library or a space, so
         those panels get a reason instead of a fabricated empty list.
         """
-        return {"ok": True, **surfaces.capability_map()}
+        return {"ok": True, **surfaces.capability_map(self._transport)}
 
     async def _ext_forget_state_copy(self, p: dict) -> dict:
         """Remove the retired pairing copy - only on request, only that path.
@@ -373,6 +392,28 @@ class MuseAgent(Agent):
         await self._ensure_link()
         return await self._link.voice(p.get("wav_b64", ""),
                                       p.get("session_id"), p.get("message", ""))
+
+    # Voice-call handlers delegate to the driver directly, without
+    # _ensure_link: the call leg owns its pairing, VM and device sentences,
+    # and a capability gap must stay a sentence, never a chat-start error.
+    async def _ext_voice_call_start(self, p: dict) -> dict:
+        return await self._voice_driver.start(p.get("session_id"))
+
+    async def _ext_voice_call_end(self, p: dict) -> dict:
+        return await self._voice_driver.end(
+            str(p.get("reason") or "local_stop"))
+
+    async def _ext_voice_call_mute(self, p: dict) -> dict:
+        return await self._voice_driver.set_muted(True)
+
+    async def _ext_voice_call_unmute(self, p: dict) -> dict:
+        return await self._voice_driver.set_muted(False)
+
+    async def _ext_voice_call_devices(self, p: dict) -> dict:
+        return self._voice_driver.devices()
+
+    async def _ext_voice_call_state(self, p: dict) -> dict:
+        return self._voice_driver.state()
 
     async def _ext_status(self, p: dict) -> dict:
         status = await self._link.status()
@@ -460,6 +501,41 @@ class MuseAgent(Agent):
                     "system.run / file.read / file.write / device.health."})
 
     # -- helpers ------------------------------------------------------------
+    def _on_voice_event(self, event: dict) -> None:
+        # Driver callback (sync): mirror into the transport event list and
+        # forward onto the ACP loop as a session update. No loop, no send:
+        # a call observed before connect simply has no client yet.
+        events = getattr(self._link, "voice_events", None)
+        if isinstance(events, list):
+            events.append(event)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if loop.is_running():
+            loop.create_task(self._forward_voice_event(event))
+
+    async def _forward_voice_event(self, event: dict) -> None:
+        session_id = event.get("session_id") or (
+            self._voice_driver.state().get("session_id"))
+        if not session_id or self._conn is None:
+            return
+        kind = event.get("kind", "")
+        meta = {"voice": event}
+        if kind in ("voice_transcript_delta", "voice_transcript_done"):
+            update = AgentMessageChunk(
+                content=text_block(event.get("text", "")),
+                session_update="agent_message_chunk", field_meta=meta)
+        elif kind == "voice_error":
+            update = AgentMessageChunk(
+                content=text_block(event.get("sentence", "")),
+                session_update="agent_message_chunk", field_meta=meta)
+        else:
+            update = AgentThoughtChunk(
+                content=text_block(""),
+                session_update="agent_thought_chunk", field_meta=meta)
+        await self._send_update(session_id, update)
+
     async def _send_update(self, session_id: str, update) -> None:
         if self._conn is not None:
             await self._conn.session_update(session_id=session_id, update=update)

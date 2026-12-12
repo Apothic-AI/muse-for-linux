@@ -103,6 +103,48 @@ EXTENSIONS: dict[str, dict] = {
         "params": [],
         "optional": ["wav_b64", "session_id", "message"],
     },
+    "ai.apothic/muse/link/voice-call/start": {
+        "group": "link",
+        "description": "Start a live voice call (ringing only once the "
+                       "driver accepts it; live only on SDK readiness). "
+                       "One active call at a time.",
+        "params": [],
+        "optional": ["session_id"],
+    },
+    "ai.apothic/muse/link/voice-call/end": {
+        "group": "link",
+        "description": "End the active voice call; answers the final "
+                       "state with the measured reason and duration.",
+        "params": [],
+        "optional": ["reason"],
+    },
+    "ai.apothic/muse/link/voice-call/mute": {
+        "group": "link",
+        "description": "Mute the microphone for the active call; "
+                       "playback continues. Distinct from provider hold.",
+        "params": [],
+        "optional": [],
+    },
+    "ai.apothic/muse/link/voice-call/unmute": {
+        "group": "link",
+        "description": "Unmute the microphone for the active call.",
+        "params": [],
+        "optional": [],
+    },
+    "ai.apothic/muse/link/voice-call/devices": {
+        "group": "link",
+        "description": "Enumerated audio devices and OS defaults. "
+                       "Selection is OS defaults only in v1.",
+        "params": [],
+        "optional": [],
+    },
+    "ai.apothic/muse/link/voice-call/state": {
+        "group": "link",
+        "description": "Current voice-call state and counters; idle "
+                       "when no call exists, never an invented live.",
+        "params": [],
+        "optional": [],
+    },
     "ai.apothic/muse/link/status": {
         "group": "link",
         "description": "Link transport, pairing and registration state.",

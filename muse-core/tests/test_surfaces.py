@@ -44,7 +44,7 @@ CONTENT_KEYS = {"items", "rows", "data", "posts", "entries", "results",
 
 
 def test_the_map_covers_the_whole_rail():
-    assert set(surfaces.capability_map()["surfaces"]) == RAIL
+    assert set(surfaces.capability_map()["surfaces"]) == RAIL | {"voice"}
 
 
 def test_the_five_panels_are_reported_unreadable_with_their_reason():
@@ -81,11 +81,41 @@ async def test_core_surfaces_is_advertised_and_answers():
     answer = await agent.ext_method(SURFACES, {})
 
     assert answer["ok"] is True
-    assert answer["surfaces"] == surfaces.capability_map()["surfaces"]
+    assert answer["surfaces"] == surfaces.capability_map("mock")["surfaces"]
     assert answer["checked"] == surfaces.CHECKED
     meta = capability_meta("mock")["ai.apothic/muse"]
     assert f"_{SURFACES}" in meta["extensions"]
 
+
+def test_the_voice_entry_prices_each_transport_honestly():
+    """Voice is supported only where a call can really run (swarm-rcmc.1).
+
+    Mock always (scripted fake audio, labelled mock); the service socket
+    never (CALL_GAP, no voice op); real only when the SDK voice stack and
+    sounddevice import in this build, else the capability sentence.
+    """
+    from muse_core.service_link import CALL_GAP
+
+    mapped = surfaces.capability_map("mock")["surfaces"]
+    assert set(mapped) == RAIL | {"voice"}
+    voice = mapped["voice"]
+    assert voice["supported"] is True
+    assert voice["transport"] == "mock"
+    assert voice["via"] == list(surfaces.VOICE_METHODS)
+    missing = [m for m in voice["via"] if m not in EXTENSIONS]
+    assert missing == [], missing
+
+    service = surfaces.capability_map("service")["surfaces"]["voice"]
+    assert service["supported"] is False
+    assert service["reason"] == CALL_GAP
+    assert service["transport"] == "service"
+
+    real = surfaces.capability_map("real")["surfaces"]["voice"]
+    if real["supported"]:
+        assert real["via"] == list(surfaces.VOICE_METHODS)
+    else:
+        assert real["reason"]
+        assert not (CONTENT_KEYS & set(real))
 
 # -- the SDK boundary, asserted against the clone ---------------------------
 

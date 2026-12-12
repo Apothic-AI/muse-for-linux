@@ -108,6 +108,10 @@ class Config:
     #: can run here and exit, instead of starting the server. The release gate
     #: runs this under the runtime interpreter (swarm-q9vd).
     history_check: bool = False
+    #: ``--voice-check``: report whether this build can run a live voice
+    #: call over the direct Link and exit, instead of starting the server.
+    #: Mirrors ``--history-check`` (swarm-rcmc.1).
+    voice_check: bool = False
     #: "--dropin-status": report what the installed drop-in agent tools need,
     #: without writing (swarm-e4cl). A drift check must not repair anything, so
     #: it is its own question rather than an install with a flag.
@@ -141,6 +145,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--history-check", action="store_true",
         help="report whether the deterministic chat-history read can run here, "
              "then exit 0 (readable) or 1 (not)")
+    parser.add_argument(
+        "--voice-check", action="store_true",
+        help="report whether a live voice call can run here, "
+             "then exit 0 (available) or 1 (not)")
     parser.add_argument(
         "--dropin-status", action="store_true",
         help="report what the installed drop-in agent tools need here, "
@@ -180,6 +188,7 @@ def from_argv(argv: Sequence[str] | None = None) -> Config:
         endpoint=(args.endpoint or _path(deprecated(ENDPOINT_ENV))
                   or DEFAULT_ENDPOINT),
         history_check=bool(args.history_check),
+        voice_check=bool(args.voice_check),
         dropin_status=bool(args.dropin_status),
         install_dropins=bool(args.install_dropins),
     )

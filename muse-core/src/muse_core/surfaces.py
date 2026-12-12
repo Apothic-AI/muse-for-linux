@@ -30,7 +30,7 @@ an answer — which ``tests/test_surfaces.py`` enforces.
 from __future__ import annotations
 
 #: When this map was last checked against the SDK.
-CHECKED = "musegadget Linux SDK Link paths/events and service socket ops, 2026-12-01"
+CHECKED = "musegadget Linux SDK Link paths/events, service socket ops and voice-call capability, checked 2026-12-12"
 
 #: The Link paths the SDK uses. Kept here as evidence a reader can re-check.
 LINK_PATHS = (
@@ -122,10 +122,47 @@ SURFACES: dict[str, dict] = {
         "addressed by session id, and nothing lists a space or its pinning"),
 }
 
+#: The live voice-call extension methods, answered when the direct-Link
+#: voice capability imports in this build (swarm-rcmc.1). Mock always
+#: answers them over scripted fake audio; the service socket never can
+#: (no voice op, facebookincubator/muse-gadget-sdk#673).
+VOICE_METHODS = (
+    "ai.apothic/muse/link/voice-call/start",
+    "ai.apothic/muse/link/voice-call/end",
+    "ai.apothic/muse/link/voice-call/mute",
+    "ai.apothic/muse/link/voice-call/unmute",
+    "ai.apothic/muse/link/voice-call/devices",
+    "ai.apothic/muse/link/voice-call/state",
+)
 
-def capability_map() -> dict:
-    """The answer to "can this channel read that panel?" — never content."""
-    return {
-        "checked": CHECKED,
-        "surfaces": {name: dict(entry) for name, entry in SURFACES.items()},
-    }
+
+def _voice_entry(transport: str | None) -> dict:
+    if transport == "mock":
+        return {"supported": True, "via": list(VOICE_METHODS),
+                "transport": "mock",
+                "note": "mock voice driver over scripted fake audio; "
+                        "no device and no gadget"}
+    if transport == "service":
+        from .service_link import CALL_GAP
+        entry = _unsupported(CALL_GAP)
+        entry["transport"] = "service"
+        return entry
+    from .voice import capability
+    ok, detail = capability()
+    if ok:
+        return {"supported": True, "via": list(VOICE_METHODS),
+                "note": detail}
+    return _unsupported(detail)
+
+
+def capability_map(transport: str | None = None) -> dict:
+    """The answer to "can this channel read that panel?" — never content.
+
+    Voice is the one dynamic entry: it is supported only when this build
+    can really run a call on the named transport (the mock driver always
+    can; the service socket never can; real needs the SDK voice stack and
+    sounddevice). transport=None prices the real direct-Link leg.
+    """
+    mapped = {name: dict(entry) for name, entry in SURFACES.items()}
+    mapped["voice"] = _voice_entry(transport)
+    return {"checked": CHECKED, "surfaces": mapped}

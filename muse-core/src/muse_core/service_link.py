@@ -96,6 +96,13 @@ VOICE_GAP = ("voice notes need the direct Link and are not available on the "
              "service socket yet: its message op carries text and an image, not "
              "audio (swarm-erj.46)")
 
+#: Live voice calls: the socket has no voice op at all (upstream
+#: facebookincubator/muse-gadget-sdk#673). Same shape as VOICE_GAP above: a
+#: sentence the client renders, never an exception, and no call is drawn.
+CALL_GAP = ("voice calls need the direct Link and are not available on the "
+            "service socket yet: it has no voice op "
+            "(facebookincubator/muse-gadget-sdk#673, swarm-erj.46)")
+
 #: History: subscribe_chat is live-only and Link keeps no backlog
 #: (provisioning.md §3.6). The list is what this process observed; the note says
 #: so, so an empty list is never mistaken for "the chat had no past".
@@ -483,6 +490,26 @@ class ServiceLinkTransport(LinkTransport):
         # A gap is an answer, not an exception: no ACP error code, no traceback
         # in the TUI. The service socket has no audio field to send it in.
         return {"ok": False, "unsupported": True, "sentence": VOICE_GAP}
+
+    async def voice_call_start(self, session_id: str | None = None) -> dict:
+        return {"ok": False, "unsupported": True, "sentence": CALL_GAP,
+                "transport": "service", "state": "idle"}
+
+    async def voice_call_end(self, reason: str = "local_stop") -> dict:
+        return {"ok": True, "transport": "service", "state": "idle",
+                "active": False}
+
+    async def voice_call_mute(self, muted: bool = True) -> dict:
+        return {"ok": False, "unsupported": True, "sentence": CALL_GAP,
+                "transport": "service", "state": "idle"}
+
+    async def voice_call_devices(self) -> dict:
+        return {"ok": False, "unsupported": True, "sentence": CALL_GAP,
+                "transport": "service"}
+
+    async def voice_call_state(self) -> dict:
+        return {"ok": True, "transport": "service", "state": "idle",
+                "active": False, "sentence": CALL_GAP}
 
     async def status(self) -> LinkStatus:
         paired = False

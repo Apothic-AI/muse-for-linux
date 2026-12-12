@@ -30,6 +30,12 @@ dependencies = [
     # this wheel declares could ever install it (swarm-erj.43 stands for that).
     "cryptography>=3.3.2",
     "websockets>=15",
+    # Live voice audio (swarm-rcmc.1): the vendored voice_audio adapter imports
+    # sounddevice lazily, inside LiveAudio only, so importing this package never
+    # needs PortAudio. The floor and ceiling are the gadget SDK voice extra's
+    # own (sounddevice>=0.5,<1); without it a live call fails with the honest
+    # capability sentence instead of an import error at startup.
+    "sounddevice>=0.5,<1",
 ]
 
 [project.scripts]
