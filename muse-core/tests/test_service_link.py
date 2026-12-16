@@ -341,6 +341,28 @@ async def test_exists_raises_other_refusals_instead_of_returning_false(service):
         await link.exists("chat-13")
     assert "HTTP 500" in str(raised.value)
 
+async def test_exists_raises_on_http_400_instead_of_guessing(service):
+    """A 400 is a refusal, not an answer (swarm-931, swarm-whqnp.2).
+
+    The live edge answered HTTP 400 on /chat/subscribe for a fresh named
+    side chat whose id form it refuses (measured on swarm-whqnp.2: slug ids
+    refused, UUID-form ids take the canonical 404 fresh path). That is
+    neither "the chat exists" (no ready record) nor "no such chat" (only a
+    404 says that): exists() must raise, exactly as it does for a 500, so
+    session/load reports an investigation instead of minting over a chat
+    that may exist under a form the edge accepts.
+    """
+    async def handler(request, reader, writer):
+        await respond(writer, {"type": "error",
+                               "error": "Muse request /chat/subscribe failed: HTTP 400"})
+
+    service.handler = handler
+    link = ServiceLinkTransport(service.path)
+
+    with pytest.raises(LinkError) as raised:
+        await link.exists("chat-13b")
+    assert "HTTP 400" in str(raised.value)
+
 
 async def test_exists_never_returns_true_for_a_chat_it_cannot_see(service, monkeypatch):
     """Silence, a closed socket, a missing service: never True."""
