@@ -30,9 +30,9 @@ def load(name, path):
 install_mod = load("dropin_install", DROPINS / "install.py")
 sdk_commands = load("sdk_commands", VENDOR / "commands.py")
 
-EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "rooms.py", "watchers.py")
+EXECUTABLES = ("fs_edit.py", "fs_read_range.py", "fs_patch.py", "rooms.py", "watchers.py")
 DEFINITIONS = (
-    "fs.edit.json", "fs.read_range.json", "rooms.whoami.json", "rooms.dm.json",
+    "fs.edit.json", "fs.read_range.json", "fs.patch.json", "rooms.whoami.json", "rooms.dm.json",
     "rooms.post.json", "rooms.read.json", "rooms.list.json",
     "rooms.watch.json", "watch.create.json", "watch.list.json",
     "watch.cancel.json",
@@ -45,6 +45,7 @@ EXPECTED = {"bin/" + name for name in EXECUTABLES} | set(DEFINITIONS)
 REQUIRED = {
     "fs.edit": {"path": "/tmp/x", "old_text": "a", "new_text": "b"},
     "fs.read_range": {"path": "/tmp/x"},
+    "fs.patch": {"patch": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"},
     "rooms.whoami": {},
     "rooms.list": {},
     "rooms.dm": {"to": "someone", "body": "hi"},
