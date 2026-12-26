@@ -203,3 +203,63 @@ def test_subprocess_contract_read_range(tmp_path):
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
     assert payload["ok"] is True and payload["total_lines"] == 2
+
+
+# -- fs.patch -----------------------------------------------------------
+
+fs_patch = load("fs_patch")
+
+PATCH_MODIFY = """--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ alpha
+-beta
++BETA
+ gamma
+"""
+
+
+def test_patch_modify_applies_and_reports(tmp_path):
+    f = write(tmp_path / "a.txt", "alpha\nbeta\ngamma\n")
+    result = fs_patch.apply_patch(PATCH_MODIFY, str(tmp_path))
+    assert result["ok"] is True
+    assert result["files"] == [{"path": "a.txt", "action": "modify", "added": 1, "removed": 1}]
+    assert f.read_text() == "alpha\nBETA\ngamma\n"
+
+
+def test_patch_context_mismatch_writes_nothing(tmp_path):
+    f = write(tmp_path / "a.txt", "alpha\nWRONG\ngamma\n")
+    result = fs_patch.apply_patch(PATCH_MODIFY, str(tmp_path))
+    assert result["ok"] is False
+    assert "context mismatch" in result["error"]
+    assert f.read_text() == "alpha\nWRONG\ngamma\n"
+
+
+def test_patch_create_and_delete(tmp_path):
+    write(tmp_path / "old.txt", "gone\n")
+    patch = """--- /dev/null
++++ b/new.txt
+@@ -0,0 +1 @@
++hello
+--- a/old.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-gone
+"""
+    result = fs_patch.apply_patch(patch, str(tmp_path))
+    assert result["ok"] is True
+    assert (tmp_path / "new.txt").read_text() == "hello\n"
+    assert not (tmp_path / "old.txt").exists()
+
+
+def test_patch_rejects_escape_and_binary(tmp_path):
+    escape = "--- a/../x.txt\n+++ b/../x.txt\n@@ -1 +1 @@\n-a\n+b\n"
+    assert fs_patch.apply_patch(escape, str(tmp_path))["ok"] is False
+    assert fs_patch.apply_patch("GIT binary patch\n", str(tmp_path))["ok"] is False
+
+
+def test_patch_exec_contract(tmp_path):
+    write(tmp_path / "a.txt", "alpha\nbeta\ngamma\n")
+    proc = run_exec("fs_patch", {"patch": PATCH_MODIFY, "base_dir": str(tmp_path)})
+    assert proc.returncode == 0
+    assert json.loads(proc.stdout)["ok"] is True

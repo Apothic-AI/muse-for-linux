@@ -1,0 +1,11 @@
+{
+  "description": "Apply a unified diff (git-style a/ b/ prefixes optional), all-or-nothing: the whole patch is validated against current file contents before anything is written. Multi-file, multi-hunk, create and delete via /dev/null supported; binary patches and paths escaping base_dir rejected. Returns per-file action and added/removed line counts.",
+  "exec": ["__BIN__/fs_patch.py"],
+  "required": {
+    "patch": {"type": "string", "description": "Unified diff text."}
+  },
+  "optional": {
+    "base_dir": {"type": "string", "description": "Directory patch paths resolve under. Default: current directory."}
+  },
+  "timeout_ms": 30000
+}
