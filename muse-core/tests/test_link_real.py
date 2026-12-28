@@ -10,9 +10,11 @@ that 404 as if it were Muse's reply.
 from __future__ import annotations
 
 import asyncio
+import types
 
 import pytest
 
+import muse_core.link as link_module
 from stub_musegadget import install as install_stub_musegadget
 
 from muse_core.link import (AGENT_STATUS, DELTA_DONE, DELTA_START,
@@ -276,6 +278,40 @@ async def test_a_deadline_mid_reply_returns_what_arrived_marked_partial():
 
     assert reply == MEASURED_FRAGMENTS[0] + MEASURED_FRAGMENTS[1]
     assert "incomplete" in (await link.status()).detail
+
+
+async def test_ask_with_no_timeout_waits_past_the_old_120s_default(monkeypatch):
+    """No product deadline: with no timeout_s a slow reply is still awaited.
+
+    A fake clock advances 61 s per read, so by the second poll more than the old
+    timeout_s=120 default would have passed. The reply lands 0.25 s later in
+    real time; with the old default the ask raised "timed out after 120s"
+    before it arrived (swarm-olwfp).
+    """
+    clock = {"now": 1000.0}
+
+    def fast_clock():
+        clock["now"] += 61.0
+        return clock["now"]
+
+    monkeypatch.setattr(link_module, "time",
+                        types.SimpleNamespace(monotonic=fast_clock))
+    session = StubLinkSession([StreamScript(live=True)])
+    link = real_transport(session)
+    loop = asyncio.get_running_loop()
+
+    def slow_answer(_session, _session_id):
+        def publish():
+            session.publish(delta(DELTA_START, seq=1))
+            session.publish(delta(DELTA_TEXT, seq=2, text="late but here"))
+            session.publish(delta(DELTA_DONE, seq=3))
+        loop.call_later(0.25, publish)
+
+    session.on_send = slow_answer
+
+    reply = await link.ask("hello", "chat-slow")
+
+    assert reply == "late but here"
 
 
 async def wait_for(predicate, timeout_s: float = 2.0) -> None:

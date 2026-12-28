@@ -142,13 +142,21 @@ class LinkTransport:
         """Send a user message to Muse (``send`` primitive)."""
         raise NotImplementedError
 
-    async def ask(self, message: str, session_id: str, timeout_s: float = 120,
+    async def ask(self, message: str, session_id: str,
+                  timeout_s: float | None = None,
                   cancel: asyncio.Event | None = None) -> str:
         """Send and wait for Muse's reply (``ask`` primitive).
 
+        ``timeout_s`` is the caller's own bound on the wait. ``None`` (the
+        default) sets no product deadline: the direct Link waits until Muse
+        replies or ``cancel`` is set, and the service socket waits as long as
+        one request can (its own ``MAX_WAIT_S``). A turn has no 120 s product
+        deadline: a slow answer is a state the UI shows, not a failure
+        (swarm-olwfp).
+
         ``cancel``, when given, is observed while the reply is awaited: a set
         event abandons the wait by raising :class:`LinkCancelled`, so a
-        cancelled session never waits out the full timeout.
+        cancelled session never waits out an explicit timeout.
         """
         raise NotImplementedError
 
@@ -436,7 +444,8 @@ class MockLinkTransport(LinkTransport):
         return {"ok": True, "sent": True, "session_id": session_id,
                 "transport": "mock"}
 
-    async def ask(self, message: str, session_id: str, timeout_s: float = 120,
+    async def ask(self, message: str, session_id: str,
+                  timeout_s: float | None = None,
                   cancel: asyncio.Event | None = None) -> str:
         _check_cancel(cancel)
         behaviour = self._next_ask(session_id)
@@ -904,14 +913,18 @@ class RealLinkTransport(LinkTransport):
                 "session_id": session_id, "transport": "real",
                 "result": result}
 
-    async def ask(self, message: str, session_id: str, timeout_s: float = 120,
+    async def ask(self, message: str, session_id: str,
+                  timeout_s: float | None = None,
                   cancel: asyncio.Event | None = None) -> str:
         session = self._require_session()
         lock = self._ask_locks.setdefault(session_id, asyncio.Lock())
         _check_cancel(cancel)
         # One waiter per chat: replies do not name the message they answer.
         async with lock:
-            deadline = time.monotonic() + timeout_s
+            # No caller bound means no deadline: the Link has no reply-state
+            # signal, and a turn that is still thinking is not a failure.
+            deadline = (None if timeout_s is None
+                        else time.monotonic() + timeout_s)
             # The SDK's own order (service.send_and_wait): follow first, so no
             # reply can arrive before we are listening.
             sub = await self._open_subscription(session_id, deadline, cancel)
@@ -939,7 +952,7 @@ class RealLinkTransport(LinkTransport):
                         "sent the message, but could not follow Muse's replies "
                         f"({sub.problem()})")
             turn = _ReplyTurn()
-            while time.monotonic() < deadline:
+            while deadline is None or time.monotonic() < deadline:
                 # The cancel event is observed while the ask is in flight, not
                 # only after it returns: that is what made an Esc in the TUI
                 # hang the session for the whole wait.
@@ -958,12 +971,16 @@ class RealLinkTransport(LinkTransport):
                         f"({sub.problem()})")
                 await _await_or_cancel(0.2, cancel)
             # A deadline can land mid-reply. What arrived is returned and marked
-            # partial in status(), never presented as the whole answer.
+            # partial in status(), never presented as the whole answer. The
+            # deadline only exists when the caller asked for one.
             if not turn.empty:
                 self._note(f"chat {session_id}: reply incomplete at the deadline "
                            "(no delta.message_done); returning what arrived")
                 return turn.text
-            raise LinkError(f"timed out after {timeout_s:g}s waiting for Muse's reply")
+            if timeout_s is not None:
+                raise LinkError(
+                    f"timed out after {timeout_s:g}s waiting for Muse's reply")
+            raise LinkError("the wait ended without Muse's reply")
 
     def _ensure_subscriber(self, session_id: str) -> _Subscription:
         """Start the chat's subscriber unless it is running; return it.
@@ -1037,17 +1054,25 @@ class RealLinkTransport(LinkTransport):
                                   f"(chat {sub.session_id})")
             return
 
-    async def _open_subscription(self, session_id: str, deadline: float,
+    async def _open_subscription(self, session_id: str, deadline: float | None,
                                  cancel: "asyncio.Event | None" = None,
                                  ) -> _Subscription:
-        """Return the chat's subscription once it opened, ended, or timed out."""
+        """Return the chat's subscription once it opened, ended, or timed out.
+
+        ``deadline`` of ``None`` means the caller set no bound: wait until the
+        subscription opens or ends, or ``cancel`` is set.
+        """
         sub = self._ensure_subscriber(session_id)
         while not sub.opened.is_set() and not sub.finished:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
+            if deadline is None:
+                step = 0.05
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                step = min(0.05, remaining)
             _check_cancel(cancel)
-            await _await_or_cancel(min(0.05, remaining), cancel)
+            await _await_or_cancel(step, cancel)
         return sub
 
     def _note(self, text: str) -> None:

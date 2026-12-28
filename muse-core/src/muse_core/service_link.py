@@ -15,7 +15,9 @@ What the SDK's socket actually carries, checked against ``service.py``:
     accumulation, ``message_done``) and answers with one JSON line carrying
     ``reply``/``detail``/``partial``. No reply is assembled here and none is
     invented: a missing ``reply`` is an error, never ``""`` and never a
-    fragment.
+    fragment. Without a caller timeout the request asks for the service's
+    own maximum wait (``MAX_WAIT_S``, 600 s); there is no 120 s product
+    deadline (swarm-olwfp).
 ``send``
     ``{"message": ..., "session_id": ...}`` with no ``wait``.
 live events
@@ -265,20 +267,28 @@ class ServiceLinkTransport(LinkTransport):
         return {"ok": True, "sent": True, "session_id": session_id,
                 "transport": "service", "result": reply}
 
-    async def ask(self, message: str, session_id: str, timeout_s: float = 120,
+    async def ask(self, message: str, session_id: str,
+                  timeout_s: float | None = None,
                   cancel: asyncio.Event | None = None) -> str:
         """Send and wait, in one request: the service joins the fragments.
 
         The service runs the SDK's own ``send_and_wait``, so the reply that
         comes back is the whole answer Muse gave — not one ``delta.text_append``
         fragment, and not a failure string dressed up as text.
+
+        ``timeout_s`` is the caller's own bound on the wait, clamped to the
+        service's protocol limit (1..``MAX_WAIT_S`` seconds). ``None`` (the
+        default) asks for that maximum: the service cannot hold one request
+        open longer, and muse-core no longer cuts a turn off at 120 s
+        (swarm-olwfp).
         """
         lock = self._ask_locks.setdefault(session_id, asyncio.Lock())
         _check_cancel(cancel)
         # One waiter per chat: Muse's replies do not name their message.
         async with lock:
             _check_cancel(cancel)
-            wait = max(1, min(int(round(timeout_s)), MAX_WAIT_S))
+            requested = MAX_WAIT_S if timeout_s is None else timeout_s
+            wait = max(1, min(int(round(requested)), MAX_WAIT_S))
             payload: dict = {"message": message, "wait": wait}
             if session_id:
                 payload["session_id"] = session_id
@@ -289,9 +299,13 @@ class ServiceLinkTransport(LinkTransport):
             text = reply.get("reply")
             if not isinstance(text, str):
                 detail = reply.get("detail") or "the service gave no reason"
+                # send_and_wait only reports reply=None after the send was
+                # acknowledged: the message is with Muse, it just has not
+                # answered within the service's own wait yet.
                 raise LinkError(
-                    f"Muse gave no answer on chat {session_id} after {wait}s "
-                    f"({detail})")
+                    f"Muse has not answered on chat {session_id} after {wait}s "
+                    f"({detail}); the message was sent, and Muse may still be "
+                    "working on it")
             self._state = "reachable"
             if reply.get("partial"):
                 self._note = (f"chat {session_id}: Muse was still answering after "
