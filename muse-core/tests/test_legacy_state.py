@@ -26,6 +26,7 @@ import test_acp_stdio
 from muse_core import config, legacy
 from muse_core.__main__ import build_agent
 from muse_core.link import LinkStatus, MockLinkTransport
+from muse_core.service_link import MAX_WAIT_S
 
 from test_service_link import FakeService, answering
 
@@ -188,7 +189,9 @@ async def test_the_endpoint_flag_reaches_the_socket_and_answers(
     reply = await agent.ext_method(ASK, {"message": "hi", "session_id": "chat-1"})
 
     assert reply["reply"] == "over the socket"
-    assert {"message": "hi", "wait": 120, "session_id": "chat-1"} \
+    # No 120 s default: the socket request asks for the service's own wait cap
+    # (swarm-olwfp).
+    assert {"message": "hi", "wait": MAX_WAIT_S, "session_id": "chat-1"} \
         in socket_service.requests
     await agent._link.close()
 

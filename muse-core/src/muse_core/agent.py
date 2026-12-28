@@ -355,8 +355,10 @@ class MuseAgent(Agent):
 
     async def _ext_ask(self, p: dict) -> dict:
         await self._ensure_link()
-        reply = await self._link.ask(p["message"], p["session_id"],
-                                     timeout_s=float(p.get("wait_s", 120)))
+        wait_s = p.get("wait_s")
+        reply = await self._link.ask(
+            p["message"], p["session_id"],
+            timeout_s=None if wait_s is None else float(wait_s))
         return {"ok": True, "session_id": p["session_id"], "reply": reply}
 
     async def _ext_exists(self, p: dict) -> dict:

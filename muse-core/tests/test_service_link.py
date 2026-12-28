@@ -137,6 +137,25 @@ async def test_ask_sends_one_waiting_request_and_returns_the_reply(service):
         {"message": "hi", "wait": 5, "session_id": "chat-2"}]
 
 
+async def test_ask_with_no_caller_wait_uses_the_services_own_maximum(service):
+    """No 120 s product deadline: the default wait is the protocol's cap.
+
+    The old default cut off a queued turn whose Muse reply took longer than
+    two minutes (swarm-olwfp). The service decides how long one request may
+    stay open; muse-core asks for all of it and lets the user cancel instead
+    of failing on an invented clock.
+    """
+    service.handler = answering({"ok": True, "reply": "eventually"})
+    link = ServiceLinkTransport(service.path)
+
+    reply = await link.ask("hi", "chat-2b")
+
+    assert reply == "eventually"
+    assert service.requests == [
+        {"message": "hi", "wait": MAX_WAIT_S, "session_id": "chat-2b"}]
+    assert MAX_WAIT_S > 120
+
+
 async def test_the_wait_is_capped_at_the_services_own_limit(service):
     service.handler = answering({"ok": True, "reply": "fine"})
     link = ServiceLinkTransport(service.path)
@@ -147,7 +166,12 @@ async def test_the_wait_is_capped_at_the_services_own_limit(service):
 
 
 async def test_a_waiting_request_with_no_answer_is_an_error_not_empty_text(service):
-    """The service says why it stopped; that is a failure, not Muse's answer."""
+    """The service says why it stopped; that is a failure, not Muse's answer.
+
+    It also says the message did reach Muse: send_and_wait only answers
+    reply=None after the send was acknowledged, so a slow turn is not
+    reported as a message that never arrived (swarm-olwfp).
+    """
     service.handler = answering({"ok": True, "reply": None,
                                  "detail": "no answer within 5 seconds"})
     link = ServiceLinkTransport(service.path)
@@ -155,7 +179,10 @@ async def test_a_waiting_request_with_no_answer_is_an_error_not_empty_text(servi
     with pytest.raises(LinkError) as raised:
         await link.ask("hi", "chat-4", timeout_s=5)
 
-    assert "no answer within 5 seconds" in str(raised.value)
+    message = str(raised.value)
+    assert "no answer within 5 seconds" in message
+    assert "message was sent" in message
+    assert "may still be working" in message
 
 
 async def test_a_partial_answer_is_returned_and_marked_in_status(service):
